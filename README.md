@@ -382,10 +382,6 @@ Full details: [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and
 | [AWS deployment](docs/AWS_DEPLOYMENT_GUIDE.md) · [Lesson service](docs/LESSON_DEPLOYMENT.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) | Operating it |
 | [Security](docs/SECURITY.md) · [Test report](docs/TEST_REPORT.md) | Assurance |
 
-## Acknowledgements
-
-The learning surface (speech and display settings, numbered tutor prompts, the processing panel and the block reader) was designed after [Aster](https://github.com/AuvroIslam/Aster) and drawn in DrishtiAI's own colours. No Aster code was copied.
-
 ---
 
 <p align="center">

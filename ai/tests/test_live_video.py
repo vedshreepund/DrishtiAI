@@ -16,7 +16,7 @@ from pipeline.live.video_records import VideoPolicy, WindowObservation
 from pipeline.ports import LivePorts, SourceRequest
 from pipeline.reasoning.engine import ReasoningEngine
 from pipeline.reasoning.intent import RuleIntentProvider
-from test_live_video_units import ID, URL, Provider, Reviewer, Verifier
+from test_live_video_units import ID, URL, Provider, Verifier
 
 
 class VideoIntegrationTests(unittest.TestCase):
@@ -29,8 +29,7 @@ class VideoIntegrationTests(unittest.TestCase):
         self.provider = Provider()
 
     def analyzer(self, store=None, **kwargs):
-        return LiveVideoAnalyzer(store or self.store, self.provider, model_version="mock-model-1",
-                                 reviewer=Reviewer(), review_version="trusted-review-1", **kwargs)
+        return LiveVideoAnalyzer(store or self.store, self.provider, model_version="mock-model-1", **kwargs)
 
     def test_public_pipeline_timeline_graph_and_grounded_question(self):
         analyzer = self.analyzer()
@@ -75,7 +74,7 @@ class VideoIntegrationTests(unittest.TestCase):
         self.assertEqual(lesson, cached)
         self.assertEqual(len(self.provider.windows), 1)
 
-    def test_silence_verifier_and_missing_reviewer(self):
+    def test_silence_verifier(self):
         analyzer = self.analyzer(silence_verifier=Verifier(), timing_version="timing-v1",
                                  policy=VideoPolicy(words_per_minute=600, silence_margin_ms=100))
         lesson = analyzer.analyze_video(ID, self.request, lambda stage: None)
@@ -83,22 +82,11 @@ class VideoIntegrationTests(unittest.TestCase):
         public = lesson.to_dict()["moments"][1]
         self.assertEqual(public["schedule"]["policy"], "verified_silence")
         self.assertEqual(public["decision"], "automatic")
-        unreviewed = LiveVideoAnalyzer(self.store, self.provider, model_version="mock-model-1")
-        pending = unreviewed.analyze_video(ID, self.request, lambda stage: None)
-        self.assertEqual(pending.moments, ())
-        self.assertEqual(pending.coverage, 0)
-        snapshot = self.store.snapshot(self.ctx, GraphRef(RevisionScope("owner", "video", pending.revision)))
-        self.assertTrue(all(item.review_state == "proposed" for item in snapshot.evidence))
-        self.assertEqual(snapshot.edges, ())
 
     def test_spoken_only_and_uncertain_visual_remain_separate(self):
         self.provider.proposals = (WindowObservation(100, 1000, "speech", "first", (), ("An equation is introduced",)),
                                    WindowObservation(1200, 2000, "board", "second", ("An unreadable sign",), (), True),)
-        reviewer = Mock()
-        reviewer.review_fact.side_effect = lambda ref, observation, modality, text, request: (
-            "accepted" if modality == "spoken" else "disputed")
-        analyzer = LiveVideoAnalyzer(self.store, self.provider, model_version="mock-model-1",
-                                     reviewer=reviewer, review_version="trusted-review-1")
+        analyzer = self.analyzer()
         lesson = analyzer.analyze_video(ID, self.request, lambda stage: None)
         self.assertEqual(len(lesson.moments), 1)
         self.assertIsNone(lesson.moments[0].visual_id)

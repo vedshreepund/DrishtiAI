@@ -1,3 +1,5 @@
+> Historical evaluation of an earlier pipeline. For current operation use the [lesson deployment guide](../../../docs/LESSON_DEPLOYMENT.md).
+
 # Phase 5R — Live PDF intelligence (reopened)
 
 Status: **LIVE_VERIFIED for typeset PDFs** (native text, equations, graphs, tables, flow diagrams) with human review, end to end through Gemini intent and symbolic reasoning: 13/13 unseen questions. **Handwritten/scanned OCR: LIVE_INTEGRATED, not verified** (40 OCR lines extracted, none reviewed yet). Extraction accuracy metrics are Phase 8.
@@ -115,8 +117,7 @@ Note: question run 1's evidence file was accidentally overwritten by a local smo
 ## 12. Commands
 
 ```powershell
-docker run --rm --env-file .env -e DRISHTIAI_PDF_MODEL=gemini-3.8-flash -v "${PWD}\test_pdfs:/app/test_pdfs:ro" -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_pdf.py analyze && python -m pipeline.review html"
-docker run --rm -v "${PWD}\review_data:/app/review_data" -v "$HOME\Downloads:/dl:ro" drishti-live python -m pipeline.review import /dl/review_decisions.json --reviewer Gargi
+docker run --rm --env-file .env -e DRISHTIAI_PDF_MODEL=gemini-3.8-flash -v "${PWD}\test_pdfs:/app/test_pdfs:ro" -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_pdf.py analyze"
 docker run --rm --env-file .env -e DRISHTIAI_LIVE=1 -e DRISHTIAI_PDF_MODEL=gemini-3.8-flash -v "${PWD}\test_pdfs:/app/test_pdfs:ro" -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live python -m unittest tests_live.test_live_pdf_questions -v
 ```
 

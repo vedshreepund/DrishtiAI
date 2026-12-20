@@ -173,7 +173,7 @@ export function authenticateInternal(req: Request, _res: Response, next: NextFun
   const expected = config.internalApiKey;
   const matches =
     expected.length > 0 &&
-    key.length === expected.length &&
+    Buffer.byteLength(key) === Buffer.byteLength(expected) &&
     timingSafeEqual(Buffer.from(key), Buffer.from(expected));
   if (!matches) {
     next(new UnauthorizedError("Invalid internal service credentials", "INVALID_INTERNAL_KEY"));

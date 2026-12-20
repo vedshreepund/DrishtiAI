@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BookOpen,
   Film,
   LayoutDashboard,
   LogOut,
@@ -23,6 +24,7 @@ import { useAuthStore } from "@/stores/auth.store";
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
   { href: "/dashboard/upload", label: "Upload Video", icon: UploadCloud },
+  { href: "/dashboard/lessons", label: "PDF & YouTube Lessons", icon: BookOpen },
   { href: "/dashboard/videos", label: "Video Library", icon: Film },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
 ];

@@ -1,10 +1,10 @@
-"""Free regression over the owner's human-reviewed PDF graphs: no model calls.
+"""Free regression over the owner's automatically validated PDF graphs: no model calls.
 
-Rebuilds the reviewed PDFs from the vision cache (served entirely from cache; a cache miss fails the test rather
+Rebuilds the validated PDFs from the vision cache (served entirely from cache; a cache miss fails the test rather
 than calling Gemini) and checks graph + reasoning with FIXED intent candidates against ground truth taken from
 each PDF's native text layer and hand calculation. Isolates extraction/graph/reasoning from the intent model.
 
-Run when review_data/ exists:  DRISHTIAI_REVIEWED=1 python -m unittest tests_live.test_reviewed_graph_regression -v
+Run when review_data/ exists:  DRISHTIAI_CACHE_TESTS=1 python -m unittest tests_live.test_reviewed_graph_regression -v
 """
 
 import os
@@ -28,7 +28,6 @@ from pipeline.graph.store import SQLiteGraphStore  # noqa: E402
 from pipeline.live.pdf import LivePdfAnalysis  # noqa: E402
 from pipeline.ports import LivePorts  # noqa: E402
 from pipeline.reasoning.engine import ReasoningEngine  # noqa: E402
-from pipeline.review.queue import FileReviewQueue  # noqa: E402
 from live_pdf import lesson_id  # noqa: E402
 
 _ENV = {**read_env_file(), **os.environ}
@@ -104,18 +103,16 @@ def select(lesson, selector):
     raise AssertionError(f"No block matches {selector}")
 
 
-@unittest.skipUnless(_ENV.get("DRISHTIAI_REVIEWED") == "1" and (REVIEW / "graph.sqlite").exists(),
-                     "Set DRISHTIAI_REVIEWED=1 with review_data/ present.")
+@unittest.skipUnless(_ENV.get("DRISHTIAI_CACHE_TESTS") == "1" and (REVIEW / "graph.sqlite").exists(),
+                     "Set DRISHTIAI_CACHE_TESTS=1 with review_data/ present.")
 class ReviewedGraphRegression(unittest.TestCase):
     def setUp(self):
         # Work on a private copy: the owner's live runs may be writing review_data/graph.sqlite at the same time,
-        # and two writers on a shared mount corrupt SQLite transactions ("disk I/O error"). Decisions are copied
-        # too, so nothing in review_data/ is ever written here; the vision cache is only read.
-        work = Path(tempfile.mkdtemp(prefix="drishti-reviewed-"))
+        # and two writers on a shared mount corrupt SQLite transactions ("disk I/O error").
+        # Nothing in review_data/ is ever written here; the vision cache is only read.
+        work = Path(tempfile.mkdtemp(prefix="drishti-validated-"))
         self.addCleanup(shutil.rmtree, work, True)
         shutil.copy2(REVIEW / "graph.sqlite", work / "graph.sqlite")
-        if (REVIEW / "decisions.json").exists():
-            shutil.copy2(REVIEW / "decisions.json", work / "decisions.json")
         self.store = SQLiteGraphStore(work / "graph.sqlite")
         self.addCleanup(self.store.close)
         self.config = PipelineConfig(mode="live")
@@ -123,11 +120,10 @@ class ReviewedGraphRegression(unittest.TestCase):
         vision = GeminiPdfVision(model, client=NoCallClient(), cache_dir=REVIEW / "vision_cache")
         self.lessons, self.intent = {}, Fixed()
         for pdf in (MATHS, BIOLOGY):
-            queue = FileReviewQueue(work)
             lid = lesson_id(pdf)
             ctx = RequestContext("owner", "regression", (lid,), "en", "regression")
-            adapter = LivePdfAnalysis(self.store, ocr=vision, vision=vision, reviewer=queue,
-                                      provider_version=vision.version, review_version=queue.version)
+            adapter = LivePdfAnalysis(self.store, ocr=vision, vision=vision,
+                                      provider_version=vision.version)
             access = LiveGraphAccess(self.store)
             Pipeline.live(self.config, ctx, LivePorts(adapter, Mock(), retrieval=access, evidence=access)).pdf(pdf, lesson_id=lid)
             ref = self.store.active_ref(ctx, lid)

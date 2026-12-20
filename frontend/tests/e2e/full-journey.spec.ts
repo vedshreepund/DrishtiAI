@@ -65,7 +65,7 @@ test.describe("register, upload, process, watch, ask", () => {
 
     // Processing status is announced; completion shows the provenance note.
     await expect(page.getByText(/generated automatically by/i)).toBeVisible({ timeout: 120_000 });
-    await expect(page.getByText(/have not been checked by\s+a teacher/i)).toBeVisible();
+    await expect(page.getByText(/may contain errors/i)).toBeVisible();
 
     const descriptionsTab = page.getByRole("tab", { name: "Descriptions" });
     await descriptionsTab.focus();

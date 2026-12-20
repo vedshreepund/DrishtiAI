@@ -1,3 +1,5 @@
+> Historical evaluation of an earlier pipeline. For current operation use the [lesson deployment guide](../../../docs/LESSON_DEPLOYMENT.md).
+
 # Phase 7R — Learning intelligence on real reviewed sources
 
 Date 2026-12-20. Branch `pipeline`, local commits only (not pushed).
@@ -27,7 +29,7 @@ Not hardcoded: row keys, headers and units come from the reviewed graph; the tes
 ## 4. Commands
 
 ```bash
-DRISHTIAI_REVIEWED=1 python -m unittest tests_live.test_reviewed_learning tests_live.test_reviewed_graph_regression -v
+DRISHTIAI_CACHE_TESTS=1 python -m unittest tests_live.test_reviewed_learning tests_live.test_reviewed_graph_regression -v
 python -m unittest discover -s tests    # 265 passing
 ```
 

@@ -194,7 +194,7 @@ export default function UploadPage() {
         </p>
       </div>
 
-      <Link className="block font-semibold underline" href="/dashboard/lessons">Upload PDF, paste a YouTube link or review lessons</Link>
+      <Link className="block font-semibold underline" href="/dashboard/lessons">Upload PDF, paste a YouTube link or open your lessons</Link>
       <Card className="p-6 sm:p-8">
         {/* Drop Zone */}
         <div

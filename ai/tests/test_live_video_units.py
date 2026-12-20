@@ -6,8 +6,8 @@ from pipeline.config import PipelineConfig
 from pipeline.contracts import RequestContext, VideoLocation
 from pipeline.errors import AccessDeniedError, FeatureUnavailableError, InputValidationError, OutputValidationError
 from pipeline.live.video import (align_observations, classify_gap, observe_window, plan_windows, resolve_video,
-                                 review_observation, schedule_description)
-from pipeline.live.video_records import (GapDecision, Observation, ReviewedFact, SilenceInterval, VideoMetadata,
+                                 validate_observation, schedule_description)
+from pipeline.live.video_records import (GapDecision, Observation, ValidatedFact, SilenceInterval, VideoMetadata,
                                          VideoPolicy, VideoRef, Window, WindowObservation)
 from pipeline.ports import SourceRequest
 
@@ -30,11 +30,6 @@ class Provider:
     def observe_window(self, ref, window, request):
         self.windows.append(window)
         return self.proposals
-
-
-class Reviewer:
-    def review_fact(self, ref, observation, modality, text, request):
-        return "accepted"
 
 
 class Verifier:
@@ -95,24 +90,18 @@ class VideoUnitTests(unittest.TestCase):
 
     def test_independent_review_and_gap_decisions(self):
         item = Observation(VideoLocation(10, 20), "board", "one", ("Blue line", "Red line"), ("Blue line",), False, "relevant")
-        ref = VideoRef(self.provider.metadata)
-        proposed = review_observation(ref, item, self.request, None)
-        self.assertEqual(classify_gap(item, proposed).kind, "unclear")
-        reviewed = review_observation(ref, item, self.request, Reviewer())
-        self.assertEqual(classify_gap(item, reviewed).missing, ("Red line",))
-        matching = ReviewedFact("Red line", "spoken", "accepted")
-        self.assertEqual(classify_gap(item, reviewed, (matching,)).kind, "already_explained")
-        only_visible = tuple(fact for fact in reviewed if fact.modality == "visible")
+        self.assertTrue(all(f.review_state == "disputed" for f in validate_observation(replace(item, uncertain=True))))
+        validated = validate_observation(item)
+        self.assertEqual(classify_gap(item, validated).missing, ("Red line",))
+        matching = ValidatedFact("Red line", "spoken", "accepted")
+        self.assertEqual(classify_gap(item, validated, (matching,)).kind, "already_explained")
+        only_visible = tuple(fact for fact in validated if fact.modality == "visible")
         self.assertEqual(classify_gap(item, only_visible).kind, "essential")
-        unresolved_speech = ReviewedFact("Blue line", "spoken", "disputed")
+        unresolved_speech = ValidatedFact("Blue line", "spoken", "disputed")
         self.assertEqual(classify_gap(item, (*only_visible, unresolved_speech)).kind, "unclear")
-        self.assertEqual(classify_gap(replace(item, uncertain=True), reviewed).kind, "unclear")
+        self.assertEqual(classify_gap(replace(item, uncertain=True), validated).kind, "unclear")
         spoken_only = replace(item, visible=())
         self.assertEqual(classify_gap(spoken_only, (matching,)).kind, "irrelevant")
-        invalid = Mock()
-        invalid.review_fact.return_value = "verified"
-        with self.assertRaises(OutputValidationError):
-            review_observation(ref, item, self.request, invalid)
 
     def test_schedule_requires_verified_gap(self):
         policy = VideoPolicy(words_per_minute=300, silence_margin_ms=200)

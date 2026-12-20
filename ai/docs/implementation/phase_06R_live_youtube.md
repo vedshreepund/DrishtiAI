@@ -1,3 +1,5 @@
+> Historical evaluation of an earlier pipeline. For current operation use the [lesson deployment guide](../../../docs/LESSON_DEPLOYMENT.md).
+
 # Phase 6R — Live YouTube intelligence (reopened)
 
 Status: **LIVE_INTEGRATED and pipeline LIVE_VERIFIED** on three unseen public videos: 173 moments published, 26/26 live questions grounded with no future leakage. **Fact accuracy is NOT verified**: the owner bulk-approved all 684 video facts without per-item inspection (recorded as such). A sampled accuracy check is scheduled for Phase 8.
@@ -86,7 +88,7 @@ Example: at 1:10 of Da-2h2B4faU, "What changed here?" → "The selected state re
 ## 12. Commands
 
 ```powershell
-docker run --rm --env-file .env -e DRISHTIAI_VIDEO_MODEL=gemini-3.8-flash -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_video.py analyze <url> ... && python -m pipeline.review html --only video"
+docker run --rm --env-file .env -e DRISHTIAI_VIDEO_MODEL=gemini-3.8-flash -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_video.py analyze <url> ..."
 docker run --rm --env-file .env -e DRISHTIAI_LIVE=1 -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live python -m unittest tests_live.test_live_video_questions -v
 ```
 

@@ -1,4 +1,4 @@
-"""Build the reviewed prepared worksheet graph for local Phase 2 regressions."""
+"""Build the validated prepared worksheet graph for local Phase 2 regressions."""
 
 from hashlib import sha256
 
@@ -11,11 +11,11 @@ from .schema import Alias, ClaimEvidence, Edge, GraphError, GraphIntegrityError,
 from .store import GraphStore
 
 _FIXTURE_VERSION = "worksheet-fixture-2"
-_REVIEWER = "prepared_fixture_review"
+_FIXTURE_SOURCE = "prepared_fixture"
 
 
 def build_prepared_worksheet(store: GraphStore, context: RequestContext, lesson_id: str) -> GraphRef:
-    """Persist a prepared, reviewed graph of the bundled worksheet with explicit logical anchors."""
+    """Persist a prepared, validated graph of the bundled worksheet with explicit logical anchors."""
     data = (ROOT / "examples/curves.pdf").read_bytes()
     spec = RevisionSpec(sha256(data).hexdigest(), "pdf", "prepared", context.language,
                         PREPARED_ANALYSIS_VERSION, "pdfium-native", _FIXTURE_VERSION, "none", "graph-rules-2", page_count=1)
@@ -32,7 +32,7 @@ def build_prepared_worksheet(store: GraphStore, context: RequestContext, lesson_
             raise GraphIntegrityError("Prepared worksheet navigation does not match the graph fixture.")
         source_text = blocks["p1_text"]["text"]
         if "f(x) = (x - 2)^2 - 3" not in source_text or "g(x) = 5(x - 2)^2 - 3" not in source_text:
-            raise GraphIntegrityError("Prepared worksheet equations do not match the reviewed fixture.")
+            raise GraphIntegrityError("Prepared worksheet equations do not match the validated fixture.")
         store.set_manifest(context, build, manifest_from_lesson(lesson, coverage=1,
                            warnings=("Prepared worksheet graph; figure anchors are logical, not measured coordinates.",)))
 
@@ -46,7 +46,7 @@ def build_prepared_worksheet(store: GraphStore, context: RequestContext, lesson_
             candidate = Evidence(evidence_id, PdfLocation(1, anchor), scope.revision, "prepared_fixture", _FIXTURE_VERSION,
                                  "proposed", raw_text=raw)
             store.add_evidence(context, build, candidate)
-            store.review_evidence(context, build, evidence_id, "accepted", _REVIEWER)
+            store.set_evidence_state(context, build, evidence_id, "accepted", _FIXTURE_SOURCE)
             return evidence_id
 
         def claim(subject: Node, predicate: str, evidence_ids: tuple[str, ...], *, target: Node | None = None,
@@ -55,10 +55,10 @@ def build_prepared_worksheet(store: GraphStore, context: RequestContext, lesson_
                              qualifiers=qualifiers, evidence=tuple(ClaimEvidence(item) for item in evidence_ids),
                              extraction_version=_FIXTURE_VERSION)
             store.add_claim(context, build, edge)
-            reviewed = store.review_claim(context, build, edge.id, "accepted", _REVIEWER)
-            if reviewed.status != "accepted":
-                raise GraphIntegrityError("Prepared fixture contains conflicting reviewed claims.")
-            return reviewed
+            validated = store.set_claim_state(context, build, edge.id, "accepted", _FIXTURE_SOURCE)
+            if validated.status != "accepted":
+                raise GraphIntegrityError("Prepared fixture contains conflicting validated claims.")
+            return validated
 
         text_evidence = source("worksheet_text", "p1_text", source_text)
         document = node("document", "worksheet", "A shared minimum")
@@ -98,7 +98,7 @@ def build_prepared_worksheet(store: GraphStore, context: RequestContext, lesson_
             claim(curve, "DEFINED_BY", (equation_source, style_source), target=equation)
             claim(curve, "PLOT_MIN", (text_evidence, style_source), literal=visual["x_range"][0])
             claim(curve, "PLOT_MAX", (text_evidence, style_source), literal=visual["x_range"][1])
-            # The reviewed prepared worksheet is an abstract, unlabeled mathematical plot.
+            # The validated prepared worksheet is an abstract, unlabeled mathematical plot.
             claim(equation, "HAS_UNIT", (equation_source, text_evidence), target=unit)
             claim(equation, "EXPRESSION", (equation_source,), literal=raw_equation)
             for parameter, value in visual["coefficients"].items():

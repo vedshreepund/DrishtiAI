@@ -73,7 +73,7 @@ Also asserted: 401 without/with a bad token; no stack trace in the job message.
 
 ### Browser — `E2E_FULL_STACK=1 E2E_VIDEO=… npx playwright test` (Chrome)
 
-5/5 pass: 3 public-route tests, the existing lesson-review test, and the new full journey: register -> axe scan of the dashboard (WCAG 2.0/2.1/2.2 A/AA tags: 0 violations) -> upload through the UI -> provenance note -> keyboard tab navigation (arrow keys) -> play: the lesson pauses at the 2 s equation cue, resumes by itself, the cue is spoken once -> jumping to the 12 s cue plays it once -> axe scan of the workspace (0 violations) -> tutor answer. Speech synthesis is replaced in the page by a recorder that "speaks" for 1.5 s, because headless Chrome has no voices; the synchronisation logic is the real one.
+5/5 pass: 3 public-route tests, the historical lessons test, and the new full journey: register -> axe scan of the dashboard (WCAG 2.0/2.1/2.2 A/AA tags: 0 violations) -> upload through the UI -> provenance note -> keyboard tab navigation (arrow keys) -> play: the lesson pauses at the 2 s equation cue, resumes by itself, the cue is spoken once -> jumping to the 12 s cue plays it once -> axe scan of the workspace (0 violations) -> tutor answer. Speech synthesis is replaced in the page by a recorder that "speaks" for 1.5 s, because headless Chrome has no voices; the synchronisation logic is the real one.
 
 ## Bugs found by these tests and fixed
 

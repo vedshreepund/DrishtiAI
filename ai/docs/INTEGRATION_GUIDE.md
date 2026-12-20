@@ -1,8 +1,8 @@
 # Python integration guide
 
-**Live providers:** the concrete adapters are `GeminiIntentProvider` (`pipeline.adapters.gemini_intent`), `WhisperStreamingASR` (`pipeline.adapters.whisper_asr`), `GeminiPdfVision` (`pipeline.adapters.gemini_vision`), `YouTubeDataMetadata` and `GeminiVideoObserver` (`pipeline.adapters.youtube_metadata`, `pipeline.adapters.gemini_video`), with `FileReviewQueue` (`pipeline.review.queue`) as the human reviewer. `scripts/live_pdf.py`, `scripts/live_video.py` and the `tests_live/` modules show them wired end to end. Every public function with its inputs and outputs is in the [API reference](API_REFERENCE.md). Docker commands, environment variables and the review workflow are in the [Phase 9 handoff](implementation/phase_09_handoff.md). Where a section below says "injected adapter", these are the ones to inject.
+**Live providers:** the concrete adapters are `GeminiIntentProvider` (`pipeline.adapters.gemini_intent`), `WhisperStreamingASR` (`pipeline.adapters.whisper_asr`), `GeminiPdfVision` (`pipeline.adapters.gemini_vision`), `YouTubeDataMetadata` and `GeminiVideoObserver` (`pipeline.adapters.youtube_metadata`, `pipeline.adapters.gemini_video`). `scripts/live_pdf.py`, `scripts/live_video.py` and the `tests_live/` modules show them wired end to end. Every public function with its inputs and outputs is in the [API reference](API_REFERENCE.md). Docker commands, environment variables and the analysis workflow are in the [Phase 9 handoff](implementation/phase_09_handoff.md). Where a section below says "injected adapter", these are the ones to inject.
 
-Current mode requires Python 3.11+ and the pinned `pypdfium2` dependency for PDF sources. No server, browser, credentials or cloud infrastructure is required for the prepared demo.
+Current mode requires Python 3.11+ and the pinned `pypdfium2` dependency for PDF sources. No server, browser, credentials or cloud infrastructure is required for the prepared fixture tests.
 
 ```python
 from pipeline import Pipeline
@@ -113,10 +113,8 @@ config = PipelineConfig(mode="live")
 store = SQLiteGraphStore("private_graph.sqlite")
 access = LiveGraphAccess(store)
 pdf = LivePdfAnalysis(store, ocr=ocr_adapter, vision=vision_adapter,
-                      reviewer=trusted_pdf_review, provider_version="ocr-vision-version",
-                      review_version="pdf-review-version")
-video = LiveVideoAnalyzer(store, observation_adapter, model_version="video-model-version",
-                          reviewer=trusted_video_review, review_version="video-review-version")
+                      provider_version="ocr-vision-version")
+video = LiveVideoAnalyzer(store, observation_adapter, model_version="video-model-version")
 engine = ReasoningEngine(store, intent_adapter, config)
 ai = Pipeline.live(config, ctx, LivePorts(pdf, video, evidence=access,
                    retrieval=access, reasoning=engine))
@@ -125,9 +123,9 @@ worksheet = ai.pdf("worksheet.pdf", lesson_id="worksheet")
 timeline = ai.youtube("https://www.youtube.com/watch?v=AbCdEfGhI_j", lesson_id="video")
 ```
 
-The adapter variables refer to application-injected providers. A PDF can also use LivePdfAnalysis(store) for native extraction, geometry and explicit unreadable visual fallback. For a partial PDF analysis, recreate the adapter with a distinct retry_tag such as "attempt-2" and reuse the same authorised lesson ID. The prior revision remains queryable. Use an authorised pinned lesson revision and exact navigation item from the returned manifest when constructing a Focus. Both source analyzers keep a typed published lesson alongside reviewed graph evidence, and matching revisions are replayable across process reopen.
+The adapter variables refer to application-injected providers. A PDF can also use LivePdfAnalysis(store) for native extraction, geometry and explicit unreadable visual fallback. For a partial PDF analysis, recreate the adapter with a distinct retry_tag such as "attempt-2" and reuse the same authorised lesson ID. The prior revision remains queryable. Use an authorised pinned lesson revision and exact navigation item from the returned manifest when constructing a Focus. Both source analyzers keep a typed published lesson alongside validated graph evidence, and matching revisions are replayable across process reopen.
 
-For video, the injected metadata/observation adapter confirms public permission, source version, duration and clipping support; it returns relative estimates for the requested window. The independent reviewer promotes individual visible and spoken facts. A separate SilenceVerificationPort is optional. The application renders on-demand/pause hints or a verified-gap schedule and retains ownership of playback. Real providers and network timing remain to be integrated.
+For video, the injected metadata/observation adapter confirms public permission, source version, duration and clipping support; it returns relative estimates for the requested window. Automatic validation withholds uncertain or irrelevant observations. A separate SilenceVerificationPort is optional. The application renders on-demand/pause hints or a verified-gap schedule and retains ownership of playback. Real providers and network timing remain to be integrated.
 
 ## Phase 7 learning and paired source integration
 
@@ -152,4 +150,4 @@ ai.set_explanation_style("brief")  # auto, brief or guided
 
 The example response is illustrative. The expected answer depends on the generated seed and verified source equation. Keep the private LearningEngine state server-side and return only the public item to the application. Store item_id, version and a unique attempt ID for retry. A clarify result requests confirmation without updating graded progress. Reuse a finalized Transcript from the speech boundary for spoken practice responses. On graded feedback, navigate to feedback.revisit and display the checked citations. Private rubrics, pairing and preference state have a default 30-minute TTL and are process-local.
 
-Use ai.retrieve_detailed(focus, query) for bounded reviewed lexical/semantic and graph evidence. Explicitly pair two authorized independent source selections with ai.pair_sources(pdf_focus, video_focus), then call ai.retrieve_pair(pair.pair_id, query) or ai.compare_pair(pair.pair_id). The optional x argument compares two independently verified quadratic values when compatible units exist. Each result identifies its own pinned source and restrictions. On unpairing, ai.unpair_sources(pair.pair_id) revokes that session pairing. No automatic access or graph cross-link arises from shared wording.
+Use ai.retrieve_detailed(focus, query) for bounded validated lexical/semantic and graph evidence. Explicitly pair two authorized independent source selections with ai.pair_sources(pdf_focus, video_focus), then call ai.retrieve_pair(pair.pair_id, query) or ai.compare_pair(pair.pair_id). The optional x argument compares two independently verified quadratic values when compatible units exist. Each result identifies its own pinned source and restrictions. On unpairing, ai.unpair_sources(pair.pair_id) revokes that session pairing. No automatic access or graph cross-link arises from shared wording.

@@ -1,6 +1,6 @@
 # DrishtiAI — Learn without limitations
 
-DrishtiAI makes educational videos accessible to blind and visually impaired learners. A learner uploads a lecture; DrishtiAI transcribes it, finds what is shown on screen but not said aloud (equations, graphs, diagrams, slides), writes short timestamped audio descriptions, voices them, and plays them in sync with the video. A tutor answers questions about the moment being watched. Teachers can also turn PDF worksheets and public YouTube lessons into reviewed, question-answerable lessons.
+DrishtiAI makes educational videos accessible to blind and visually impaired learners. A learner uploads a lecture; DrishtiAI transcribes it, finds what is shown on screen but not said aloud (equations, graphs, diagrams, slides), writes short timestamped audio descriptions, voices them, and plays them in sync with the video. A tutor answers questions about the moment being watched. Learners can also upload PDFs or submit public YouTube links for AI-generated descriptions, source-grounded tutoring and practice.
 
 This repository combines the application (`develop`) with the AI pipeline (`pipeline`/`main`) on one branch with both histories intact.
 
@@ -20,7 +20,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 | Folder | What |
 |---|---|
-| `frontend/` | Next.js 16, React 19, Tailwind 4: upload, library, accessible player with synced descriptions, transcript, tutor, lesson review |
+| `frontend/` | Next.js 16, React 19, Tailwind 4: upload, library, accessible player with synced descriptions, transcript, tutor, PDF and YouTube lessons |
 | `backend/` | Express 5 + TypeScript: auth, ownership, uploads, jobs, Transcribe, Polly, AI contract validation |
 | `workers/video-worker/` | FFmpeg/FFprobe worker run per job by Step Functions on Fargate |
 | `ai/` | `pipeline/` (Gemini-based AI library with its full history), `video_service/` (uploaded-video analysis + tutor), `server.py` (all AI HTTP routes) |

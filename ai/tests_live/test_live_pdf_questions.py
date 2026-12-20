@@ -1,6 +1,6 @@
-"""REAL-INFERENCE Phase 5 end-to-end test: questions against the owner's human-reviewed PDF graphs.
+"""REAL-INFERENCE Phase 5 end-to-end test: questions against the owner's automatically validated PDF graphs.
 
-PDF (Gemini OCR/vision, human-reviewed) -> published graph -> Gemini intent -> symbolic reasoning -> answer.
+PDF (Gemini OCR/vision, automatically validated) -> published graph -> Gemini intent -> symbolic reasoning -> answer.
 Skipped unless DRISHTIAI_LIVE=1. Needs review_data/ from scripts/live_pdf.py (graph, vision cache, decisions);
 PDF analysis is served from the vision cache, so only intent calls are billed.
 
@@ -35,7 +35,6 @@ from pipeline.graph.store import SQLiteGraphStore  # noqa: E402
 from pipeline.live.pdf import LivePdfAnalysis  # noqa: E402
 from pipeline.ports import LivePorts  # noqa: E402
 from pipeline.reasoning.engine import ReasoningEngine  # noqa: E402
-from pipeline.review.queue import FileReviewQueue  # noqa: E402
 from live_pdf import lesson_id  # noqa: E402
 
 _ENV = {**read_env_file(), **os.environ}
@@ -76,7 +75,7 @@ def select(lesson: dict, selector: str) -> dict:
                 return {**block, "page": page["page"]}
             if kind == "text" and block.get("kind") == "text" and text in (block.get("text") or ""):
                 return {**block, "page": page["page"]}
-    raise AssertionError(f"No published block matches {selector}; was the visual approved in review?")
+    raise AssertionError(f"No published block matches {selector}; was the visual extracted?")
 
 
 @unittest.skipUnless(LIVE, "Set DRISHTIAI_LIVE=1 to run real-model PDF question tests.")
@@ -93,10 +92,9 @@ class LivePdfQuestionTests(unittest.TestCase):
         for pdf, selector, cursor, session, question, expected, needles in CASES:
             lid = lesson_id(pdf)
             if pdf not in lessons:
-                queue = FileReviewQueue(REVIEW)
                 build_ctx = RequestContext("owner", "pdf-questions", (lid,), "en", f"build-{lid}")
-                adapter = LivePdfAnalysis(store, ocr=vision, vision=vision, reviewer=queue,
-                                          provider_version=vision.version, review_version=queue.version)
+                adapter = LivePdfAnalysis(store, ocr=vision, vision=vision,
+                                          provider_version=vision.version)
                 access = LiveGraphAccess(store)
                 lessons[pdf] = Pipeline.live(config, build_ctx, LivePorts(adapter, Mock(), retrieval=access,
                                                                           evidence=access)).pdf(pdf, lesson_id=lid)

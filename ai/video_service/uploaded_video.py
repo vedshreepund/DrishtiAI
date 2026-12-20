@@ -2,15 +2,12 @@
 
 What is reused unchanged from pipeline/ (the AI branch):
   * GeminiVideoObserver: the observation prompt, response schema, timestamp parsing, retry and cache.
-  * pipeline.live.video: plan_windows, observe_window, align_observations, review_observation,
+  * pipeline.live.video: plan_windows, observe_window, align_observations, validate_observation,
     classify_gap and schedule_description.
 
 What this module adds, because the pipeline is YouTube-only by design:
   * UploadedVideoRef: the same shape as VideoRef, pointing at a Gemini Files API upload.
   * GeminiUploadedVideoObserver: overrides only how the clip is attached to the request.
-  * AutomaticReviewer: accepts a fact only if the model did not mark its observation uncertain and
-    judged it teaching content. Results are labelled reviewState="automatic" so nobody mistakes them
-    for educator-reviewed facts.
   * Transcript-based coverage: a visible fact quoted verbatim in the ASR transcript near the moment
     is treated as already spoken, and gaps of 1.5 s or more between transcript segments count as
     verified silences (the ASR timing is independent of the vision model).
@@ -27,8 +24,8 @@ from pathlib import Path
 from pipeline.adapters.gemini_video import GeminiVideoObserver
 from pipeline.graph.schema import normalize_label
 from pipeline.live.video import (align_observations, classify_gap, observe_window, plan_windows,
-                                 review_observation, schedule_description)
-from pipeline.live.video_records import GapDecision, Observation, ReviewedFact, SilenceInterval, VideoPolicy
+                                 validate_observation, schedule_description)
+from pipeline.live.video_records import GapDecision, Observation, ValidatedFact, SilenceInterval, VideoPolicy
 
 from .errors import ServiceError
 
@@ -93,15 +90,6 @@ class GeminiUploadedVideoObserver(GeminiVideoObserver):
             part = {"file_data": {"file_uri": ref.url, "mime_type": ref.mime_type},
                     "video_metadata": {"start_offset": start, "end_offset": end, "fps": self.fps}}
         return [part, prompt]
-
-
-class AutomaticReviewer:
-    """Model-only review policy for uploads; human review stays available through the lesson workflow."""
-
-    def review_fact(self, ref, observation: Observation, modality: str, text: str, request) -> str:
-        if observation.uncertain or observation.relevance != "relevant":
-            return "disputed"
-        return "accepted"
 
 
 def upload_to_gemini(client, path: Path, mime_type: str, *, poll_seconds: float = 2.0,
@@ -204,7 +192,6 @@ def analyse(ref: UploadedVideoRef, observer, *, segments: list[dict], frames: li
     observed = tuple((window, observe_window(ref, window, None, observer, policy)) for window in windows)
     observations = align_observations(observed, duration)
     silences = transcript_silences(segments, duration)
-    reviewer = AutomaticReviewer()
     per_cue = FACTS_PER_VERBOSITY.get(verbosity, 4)
 
     descriptions, seen_states, gaps, rejected = [], set(), 0, 0
@@ -213,10 +200,10 @@ def analyse(ref: UploadedVideoRef, observer, *, segments: list[dict], frames: li
         if observation.track_id == "narration" or state in seen_states:
             continue  # speech-only spans need no description; unchanged states are described once
         seen_states.add(state)
-        facts = review_observation(ref, observation, None, reviewer)
+        facts = validate_observation(observation)
         start, end = observation.location.time_ms, observation.location.end_ms
         excerpt, t_start, t_end = nearby_text(segments, start, end)
-        speech = tuple(ReviewedFact(clean(s["text"], 500), "spoken", "accepted") for s in segments
+        speech = tuple(ValidatedFact(clean(s["text"], 500), "spoken", "accepted") for s in segments
                        if str(s.get("text", "")).strip()
                        and float(s["endTime"]) * 1000 >= start - CONTEXT_MS
                        and float(s["startTime"]) * 1000 <= end + CONTEXT_MS)

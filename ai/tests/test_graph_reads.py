@@ -43,7 +43,7 @@ class GraphReadTests(unittest.TestCase):
                 edge = make_edge(build.scope, node, "VALUE", literal=3, polarity=True, qualifiers=("unitless",),
                                  condition_ids=(condition.id,), evidence=(ClaimEvidence("e"),), extraction_version="1")
                 store.add_claim(ctx, build, edge)
-                store.review_claim(ctx, build, edge.id, "accepted", "reviewer")
+                store.set_claim_state(ctx, build, edge.id, "accepted", "validator")
                 store.add_evidence(ctx, build, Evidence("crop", PdfLocation(1, "b"), build.scope.revision,
                                                        "vision", "1", "proposed", crop_ref="crop:one"))
                 ref = store.publish_revision(ctx, build, store.validate_graph(ctx, build))

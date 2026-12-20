@@ -1,4 +1,5 @@
 import hashlib
+from concurrent.futures import ThreadPoolExecutor, wait
 import json
 import os
 import sqlite3
@@ -8,12 +9,15 @@ from typing import Annotated
 
 import httpx
 from fastapi import FastAPI, Depends, Header, HTTPException, UploadFile, Form, Query
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from uuid import uuid4
 import live_bridge as live
 from pipeline import Pipeline
+from pipeline.validation import validate_prepared_lesson
+from pipeline.errors import OutputValidationError
+from pipeline.adapters.youtube_metadata import YouTubeAccessError, YouTubeConfigurationError
 from pipeline.sources import LIMIT, video_id
 from pipeline.errors import ProviderError, ConfigurationError, PipelineError
 from fastapi.responses import JSONResponse
@@ -27,10 +31,16 @@ app.add_middleware(CORSMiddleware, allow_origins=[os.getenv("WEB_ORIGIN", "http:
 ai = Pipeline()
 
 
+def provider_detail(exc):
+    if isinstance(exc, (YouTubeAccessError, YouTubeConfigurationError)):
+        return "YouTube access is unavailable. Ask the administrator to check YouTube API credentials and quota."
+    return "AI provider unavailable. Check model, credentials and quota."
+
+
 @app.exception_handler(ProviderError)
 @app.exception_handler(ConfigurationError)
 async def provider_failure(request, exc):
-    return JSONResponse({"detail": "AI provider unavailable. Check model, credentials and quota."}, status_code=503)
+    return JSONResponse({"detail": provider_detail(exc)}, status_code=503)
 
 
 @app.exception_handler(PipelineError)
@@ -64,26 +74,108 @@ def database():
     with closing(sqlite3.connect(os.getenv("LESSON_DB", "lessons.sqlite"), check_same_thread=False)) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS lessons(
             id TEXT PRIMARY KEY, owner TEXT, digest TEXT, title TEXT,
-            content TEXT, original BLOB, approved_by TEXT, UNIQUE(owner,digest))""")
+            content TEXT, original BLOB, status TEXT, UNIQUE(owner,digest))""")
+        # Existing databases retain all original columns and source bytes.
+        if "status" not in {col[1] for col in db.execute("PRAGMA table_info(lessons)")}:
+            with live.LOCK, db:
+                if "status" not in {col[1] for col in db.execute("PRAGMA table_info(lessons)")}:
+                    db.execute("ALTER TABLE lessons ADD COLUMN status TEXT")
         yield db
 
 
 DB = Annotated[sqlite3.Connection, Depends(database)]
 
 
-def teacher(user):
-    return user["role"] in ("educator", "admin")
+def validate_result(lesson, key):
+    if lesson["lesson_id"] != key or lesson.get("status", "ready") != "ready" or lesson.get("error"):
+        raise OutputValidationError("Invalid lesson result.")
+    if lesson["mode"] == "prepared":
+        validate_prepared_lesson(lesson)
+    elif lesson["mode"] == "live":
+        live.check_graph(key, lesson)
+    else:
+        raise OutputValidationError("Unknown lesson mode.")
+    if lesson["source_type"] == "youtube" and not lesson.get("moments"):
+        raise OutputValidationError("No usable video evidence.")
+
+
+def ensure_ready(db, key, owner):
+    row = db.execute("SELECT status,content FROM lessons WHERE id=? AND owner=?", (key, owner)).fetchone()
+    if row is None:
+        raise HTTPException(404)
+    status, content = row
+    if status is None:
+        # Upgrade only legacy rows, serializing against simultaneous uploads and reads.
+        with live.LOCK:
+            status, content = db.execute("SELECT status,content FROM lessons WHERE id=? AND owner=?",
+                                         (key, owner)).fetchone()
+            if status is None:
+                try:
+                    lesson = json.loads(content)
+                    if lesson.get("mode") == "live" and lesson.get("lesson_id") == key:
+                        original = db.execute("SELECT original FROM lessons WHERE id=? AND owner=?",
+                                              (key, owner)).fetchone()[0]
+                        lesson = live.restore(key, lesson, original)
+                    validate_result(lesson, key)
+                    content = json.dumps(lesson, allow_nan=False)
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, sqlite3.Error):
+                    # Leave the original untouched so a missing mount or provider can recover.
+                    raise HTTPException(409, "Lesson analysis is incomplete.")
+                with db:
+                    db.execute("UPDATE lessons SET content=?, status='ready' WHERE id=? AND owner=? AND status IS NULL",
+                               (content, key, owner))
+                status = "ready"
+    if status != "ready":
+        raise HTTPException(409, "Lesson is unavailable.")
+    return content
 
 
 @app.get("/lessons")
 def library(user: User, db: DB):
-    return [dict(id=i, title=t, approved=bool(a)) for i,t,a in db.execute(
-        "SELECT id,title,approved_by FROM lessons WHERE owner=? OR ? ORDER BY rowid DESC",
-        (user["userId"], teacher(user)))]
+    owner = user["userId"]
+    entries = []
+    for key, title, status in db.execute(
+            "SELECT id,title,status FROM lessons WHERE owner=? ORDER BY rowid DESC", (owner,)).fetchall():
+        if status is None:
+            try:
+                ensure_ready(db, key, owner)
+                status = "ready"
+            except HTTPException:
+                status = "failed"
+        entries.append(dict(id=key, title=title, status=status))
+    return entries
+
+
+def lesson_response(operation, stream):
+    if not stream:
+        return operation()
+
+    # Opt-in for the browser behind CloudFront. JSON permits leading whitespace.
+    # Keep request-scoped files and SQLite open until the operation finishes.
+    def chunks():
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(operation)
+            while not wait([future], timeout=20).done:
+                yield b" " * 1024
+            try:
+                result = future.result()
+            except HTTPException as exc:
+                result = {"detail": exc.detail}
+            except (ConfigurationError, ProviderError) as exc:
+                result = {"detail": provider_detail(exc)}
+            except PipelineError:
+                result = {"detail": "Unable to process this lesson. Try another source."}
+            yield json.dumps(result)
+
+    return StreamingResponse(chunks(), media_type="application/json", headers={"X-Accel-Buffering": "no"})
 
 
 @app.post("/lessons")
-def create(user: User, db: DB, file: UploadFile | None = None, url: str = Form("")):
+def create(user: User, db: DB, file: UploadFile | None = None, url: str = Form(""), stream: bool = False):
+    return lesson_response(lambda: create_lesson(user, db, file, url), stream)
+
+
+def create_lesson(user, db, file, url):
     if bool(file) == bool(url.strip()):
         raise HTTPException(422, "Choose one PDF or one YouTube link.")
     try:
@@ -98,70 +190,37 @@ def create(user: User, db: DB, file: UploadFile | None = None, url: str = Form("
             row = db.execute(lookup, args).fetchone()
             if not row:
                 if live.MODE == "live":
-                    lesson = live.analyze(uuid4().hex, data if file else None, url)
+                    key = uuid4().hex
+                    lesson = live.analyze(key, data if file else None, url)
                 elif live.MODE == "prepared":
                     lesson = ai.pdf(data) if file else ai.youtube(url)
+                    key = lesson["lesson_id"]
                 else:
                     raise HTTPException(503, "Invalid pipeline mode.")
+                if (lesson.get("mode") != live.MODE or lesson.get("source_type") != ("pdf" if file else "youtube")
+                        or (not file and lesson.get("video_id") != data.decode())):
+                    raise OutputValidationError("Unexpected analysis result.")
+                validate_result(lesson, key)
                 title = (file.filename or "Worksheet") if file else "YouTube " + lesson["video_id"]
                 with db:
-                    db.execute("INSERT OR IGNORE INTO lessons VALUES(?,?,?,?,?,?,NULL)",
+                    db.execute("""INSERT OR IGNORE INTO lessons(id,owner,digest,title,content,original,status)
+                                  VALUES(?,?,?,?,?,?,'ready')""",
                                (lesson["lesson_id"], *args, title, json.dumps(lesson), data if file else None))
                 row = db.execute(lookup, args).fetchone()
-            return {"id": row[0]}
+            ensure_ready(db, row[0], args[0])
+            return {"id": row[0], "status": "ready"}
     except (ProviderError, ConfigurationError):
         raise
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
 
-class Decisions(BaseModel):
-    rejected: list[str] = Field(default_factory=list)
-    reviewed: list[str] = Field(default_factory=list)
-
-
-@app.post("/lessons/{key}/approve")
-def approve(key: str, user: User, db: DB, decisions: Decisions | None = None):
-    if not teacher(user):
-        raise HTTPException(403)
-    with live.LOCK:
-        lesson = read(key, user, db, 0, True)
-        if lesson["approved"]:
-            return {"approved": True}
-        if lesson["mode"] == "live":
-            queue = live.FileReviewQueue(live.directory(key))
-            keys = {item["key"] for item in queue.pending()}
-            choices = decisions or Decisions()
-            rejected = set(choices.rejected)
-            if set(choices.reviewed) != keys or not rejected <= keys:
-                raise HTTPException(409, "Review every current candidate before publishing.")
-            if keys:
-                for group, decision in ((keys - rejected, "approved"), (rejected, "rejected")):
-                    if group:
-                        queue.decide(sorted(group), decision, user["userId"])
-            original = db.execute("SELECT original FROM lessons WHERE id=?", (key,)).fetchone()[0]
-            url = "https://youtu.be/" + lesson.get("video_id", "")
-            lesson = live.analyze(key, original, url)
-            pending = live.FileReviewQueue(live.directory(key)).pending()
-            with db:
-                db.execute("UPDATE lessons SET content=? WHERE id=?", (json.dumps(lesson), key))
-            if pending:
-                return {"approved": False}
-        with db:
-            db.execute("UPDATE lessons SET approved_by=? WHERE id=?", (user["userId"], key))
-    return {"approved": True}
-
-
-def read(key, user, db, ms, preview=False):
-    row = db.execute("SELECT content,approved_by FROM lessons WHERE id=? AND (owner=? OR ?)",
-                     (key, user["userId"], teacher(user))).fetchone()
-    if not row:
-        raise HTTPException(404)
-    if not row[1] and not (preview and teacher(user)):
-        raise HTTPException(403, "Waiting for teacher approval.")
-    lesson = json.loads(row[0])
-    lesson["approved"] = bool(row[1])
-    if "moments" in lesson and not (preview and teacher(user)):
+def read(key, user, db, ms):
+    lesson = json.loads(ensure_ready(db, key, user["userId"]))
+    lesson["status"] = "ready"
+    lesson["provenance"] = "ai-generated" if lesson["mode"] == "live" else "fixture"
+    if "moments" in lesson:
+        lesson["gap_cues"] = [c for c in lesson.get("gap_cues", []) if c["gap_end_ms"] <= ms]
         lesson["moments"] = [m for m in lesson["moments"] if m["observed_ms"] <= ms]
         ids = {m.get("visual_id") for m in lesson["moments"]}
         lesson["visuals"] = [v for v in lesson["visuals"] if v["id"] in ids]
@@ -171,15 +230,12 @@ def read(key, user, db, ms, preview=False):
 
 @app.get("/lessons/{key}")
 def view(key: str, user: User, db: DB, ms: int = Query(0, ge=0)):
-    lesson = read(key, user, db, ms, True)
-    if teacher(user) and not lesson["approved"] and lesson["mode"] == "live":
-        lesson["pending"] = live.FileReviewQueue(live.directory(key)).pending()
-    return lesson
+    return read(key, user, db, ms)
 
 
 @app.get("/lessons/{key}/pdf")
 def worksheet(key: str, user: User, db: DB):
-    lesson = read(key, user, db, 0, True)
+    lesson = read(key, user, db, 0)
     if lesson["source_type"] != "pdf":
         raise HTTPException(404)
     data = db.execute("SELECT original FROM lessons WHERE id=?", (key,)).fetchone()[0]

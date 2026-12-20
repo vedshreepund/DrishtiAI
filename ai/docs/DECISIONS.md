@@ -20,7 +20,7 @@ Provider candidates in the design (Textract, Bedrock, Gemini, Transcribe, Polly)
 | Frozen standard-library dataclasses with explicit validators | No additional runtime dependency. JSON-ready dictionaries preserve the prepared API, while live shape validation is explicit. |
 | Explicit `Pipeline.live` and `LivePorts` | Missing adapters fail on construction; prepared provider injection remains compatible with its original methods and arbitrary non-live test mode labels. |
 | Caller-supplied context and generated ingestion ID | New source analysis is explicitly scoped. The authorised caller must grant read permission to the returned lesson ID in later contexts. |
-| Validate manifest after adapter call | Validate source, identity and limits before return. Real graph existence and trusted evidence approval require phase 2 and concrete source adapters. |
+| Validate manifest after adapter call | Validate source, identity and limits before return. The service checks the completed graph and source evidence before saving a ready lesson. |
 | Structured Python logging | Stage, source type, duration and failure class only. Consumer callbacks remain independently callable. |
 | No automatic source adapter retry | An adapter may have partially published state. Establish atomic revision/idempotency semantics before retries. |
 | Preserve compatibility of optional navigation fields | Schema 2.1 omits unresolved optional visual fields instead of emitting null visual references. |
@@ -33,7 +33,7 @@ No additional package or model was downloaded in Phase 1. Concrete model IDs, pr
 |---|---|
 | Scoped SQLite composite keys and FK constraints | Local transaction safety, isolation, replaceable GraphStore interface; future alternate stores can implement the same protocol. |
 | Cache by complete source and version fingerprint | Reuse only completed content. Store active predecessor and generation to reject stale reports/builds; old pinned revisions remain readable. |
-| Separate evidence insert and review | Candidate extraction cannot approve its own evidence. Claim review depends on accepted source support and contradictory facts are quarantined. |
+| Separate evidence insertion and validation | Adapters supply proposed evidence. Claim validation depends on accepted source support and contradictory facts are quarantined. |
 | Stable scoped ID and independent aliases | Preserve symbol meaning within parent/source revision and treat plausible candidate ties as ambiguous. |
 | Manifest and intact search groups published together | Keep source row/header/condition context. Scope validation and atomic index/graph activation prevent partial retrieval. |
 | Scoped lexical ranking and bounded traversal | No embedding/GPU package required. Benchmark large revision scans and FTS before introducing semantic retrieval. |
@@ -49,7 +49,7 @@ No external dependencies were added. A persistent incomplete build requires an e
 | Injectable intent interpretation with strict candidate validation | Local rule grammar and mocked provider tests verify the boundary. Real neural parsing and quality require actual provider configuration and evaluation. |
 | Reviewed vertex form plus independent coefficient claims | Validate agreement through a restricted full-match grammar and exact Decimal arithmetic; no arbitrary expression execution. |
 | Allowlisted plan compiler and independent recomputation | Fixed operations, checked operands, graph/evidence scope, units and domain prevent model-generated numeric answers. |
-| Separate reviewed mathematical-domain and plotted-range claims | Reject computations outside mathematical domain, render algebraic extrapolation explicitly. |
+| Separate validated mathematical-domain and plotted-range claims | Reject computations outside mathematical domain, render algebraic extrapolation explicitly. |
 | Direct source statements and deterministic rendering | Retain source qualifications, verified signs and citations without inventing external causes. |
 | Scoped five-minute in-memory turn semantics | Retains exact prior operands/x, separate pending clarification and bounded terminal cache; does not add learner questions to the persistent graph. |
 | Explicit cancellation lease invalidation | Prevent late results from replacing successful memory; real asynchronous speech/network cancellation follows Phase 4. |
@@ -74,7 +74,7 @@ No additional runtime dependency or external inference was used. A persistent co
 |---|---|
 | Caller-authorised lesson ID | Graph publication and follow-up reads must share the same scope. The explicit keyword preserves the older prepared and mock entry points. |
 | Typed lesson and graph published together | Recover the exact navigation and narration manifest after reopen and avoid repeating inference for matching revisions. |
-| Local PDFium geometry and replaceable OCR/vision review | Native extraction retains source spelling and measured regions. Provider proposals need a separate review decision before becoming accepted visual facts. |
+| Local PDFium geometry and replaceable OCR/vision validation | Native extraction retains source spelling and measured regions. Geometry, schema and consistency checks determine evidence eligibility. |
 | Bounded public YouTube window analysis | Canonical IDs, explicit permission metadata, clipping capability and overlap-aware budgets constrain provider work. |
 | Conservative timing and separate silence verification | Estimated intervals are never frame-exact. A state becomes navigable after its evidence completes; narration defaults to pause, and automatic timing needs verified margins. |
 | Independent source graph revisions | No cross-lesson relationship or data access is inferred from a shared equation, visual or topic. |
@@ -83,7 +83,7 @@ No additional runtime dependency or external inference was used. A persistent co
 
 | Decision | Rationale |
 |---|---|
-| Optional bounded semantic reranking | Lexical and graph retrieval remain available. Send only authorized eligible candidates and validate scores, then use reviewed evidence for reasoning. |
+| Optional bounded semantic reranking | Lexical and graph retrieval remain available. Send only authorized eligible candidates and validate scores, then use validated evidence for reasoning. |
 | Explicit source pairing | PDF and video graph identities stay independent. An authorized learner pairs exact pinned selections, and either source must meet its own evidence/time checks. |
 | Checked evaluator generates private rubrics | Practice variations use accepted source equations, table values or source text. Public practice has an opaque version without the expected response. |
 | Exact numeric grading and explicit unit/tolerance handling | Accept equivalent rational forms and supported spoken numbers without executing learner input. |
@@ -93,11 +93,11 @@ No additional runtime dependency or external inference was used. A persistent co
 
 ## 2026-12-20 — Equations printed without a unit are plain numbers
 
-Owner decision (Gargi). When no reviewed unit claim exists for an equation or its curve, the reasoner treats its values as plain numbers ("unitless") instead of refusing. Two different reviewed units remain a conflict and are refused. Trade-off accepted: an equation whose unit appears only in surrounding prose (not in the equation, axis, legend or table header) is answered without that unit. Implemented in `pipeline/reasoning/grounding.py`; tests in `tests/test_pdf_graph_naming.py::PlainNumberEquationTests`.
+Owner decision (Gargi). When no validated unit claim exists for an equation or its curve, the reasoner treats its values as plain numbers ("unitless") instead of refusing. Two different validated units remain a conflict and are refused. Trade-off accepted: an equation whose unit appears only in surrounding prose (not in the equation, axis, legend or table header) is answered without that unit. Implemented in `pipeline/reasoning/grounding.py`; tests in `tests/test_pdf_graph_naming.py::PlainNumberEquationTests`.
 
 ## 2026-12-20 — Narration in estimated speech pauses (YouTube)
 
 - Owner probe (`scripts/probe_pause.py`, video RC5VdTvAdVI, clip 01:30–03:30): Gemini placed the owner's 02:08–02:33 pause at 02:07.0–02:31.8 (start −1.0 s, end −1.2 s, overlap 23.8 s, IoU 0.92) without being told where it was. Evidence: `docs/evidence/probe_pause_RC5VdTvAdVI.json`. One sample only.
 - Owner decision: read the on-screen description (Gemini's `on_screen` text) aloud in the pause, rather than a shortened summary.
-- Implemented as a separate, optional gap finder (`GeminiGapFinder`) so existing observations and approvals are untouched. Timings are labelled estimates (`policy="estimated_gap"`), never "verified silence". Each narration text needs human approval. 1 s margins; the player lowers the video volume while narrating and pauses the video if the narration would run past the estimated end.
+- Implemented as a separate, optional gap finder (`GeminiGapFinder`) so existing observations and evidence are untouched. Timings are labelled estimates (`policy="estimated_gap"`), never "verified silence". Scheduling validates the time bounds of each cue. 1 s margins; the player lowers the video volume while narrating and pauses the video if the narration would run past the estimated end.
 - Not yet measured: accuracy over many pauses; short (under 2.5 s) pauses are not narrated.

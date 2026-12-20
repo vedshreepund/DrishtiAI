@@ -16,7 +16,7 @@ def populate(store, ctx, build):
     node = store.add_node(ctx, build, mint_node(build.scope, "block", "b", {}, name="block", item_id="b"))
     store.add_evidence(ctx, build, Evidence("e", PdfLocation(1, "b"), build.scope.revision,
                                          "native", "1", "proposed", raw_text="Evidence"))
-    store.review_evidence(ctx, build, "e", "accepted", "reviewer")
+    store.set_evidence_state(ctx, build, "e", "accepted", "validator")
     store.index_chunks(ctx, build, (SearchChunk("c", "Evidence", (), ("b",), (node.id,), ("e",)),))
     return node
 

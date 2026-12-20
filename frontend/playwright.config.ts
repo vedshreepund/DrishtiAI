@@ -13,7 +13,7 @@ export default defineConfig({
     ? undefined
     : {
         command: process.env.PLAYWRIGHT_START || "npm run dev",
-        url: "http://localhost:3000",
+        url: process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3000",
         reuseExistingServer: true,
         timeout: 60_000,
       },

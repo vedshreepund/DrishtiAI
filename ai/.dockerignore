@@ -7,3 +7,12 @@ docs/evidence
 test_audio
 review_data
 test_pdfs
+
+.env.*
+env
+*.pem
+*.key
+.aws
+*.sqlite*
+*.whl
+*.mp4

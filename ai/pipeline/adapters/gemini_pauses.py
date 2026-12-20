@@ -3,7 +3,7 @@
 Only the public YouTube URL and clip offsets are sent. Gemini listens to the clip and returns the stretches of at
 least 1.5 s without speech, and a description of what is on screen during each. These are model estimates
 (owner probe on 2026-12-20: about 1 s off at each end on a 25 s pause), never verified silence. Each on-screen text
-is reviewed by a person before it can be narrated.
+is checked against scheduling constraints before narration.
 """
 
 from __future__ import annotations

@@ -16,7 +16,7 @@ from ..errors import InputValidationError
 from .build import claims_conflict, validate_relation
 from .integrity import validate_graph as check_graph
 from .schema import (Alias, BuildHandle, ClaimEvidence, DeletionReceipt, Edge, GraphConflictError, GraphError, GraphIntegrityError, GraphManifest, GraphNotFoundError,
-                     GraphRef, GraphSnapshot, ManifestItem, Node, ReviewState, RevisionScope, RevisionSpec, SearchChunk, ValidationReport, canonical_json, location_from_dict,
+                     GraphRef, GraphSnapshot, ManifestItem, Node, EvidenceState, RevisionScope, RevisionSpec, SearchChunk, ValidationReport, canonical_json, location_from_dict,
                      normalize_label, validate_location)
 
 GRAPH_SCHEMA_VERSION = 1
@@ -132,10 +132,10 @@ class GraphStore(Protocol):
     def add_node(self, context: RequestContext, build: BuildHandle, node: Node) -> Node: ...
     def add_alias(self, context: RequestContext, build: BuildHandle, alias: Alias) -> Alias: ...
     def add_evidence(self, context: RequestContext, build: BuildHandle, evidence: Evidence) -> Evidence: ...
-    def review_evidence(self, context: RequestContext, build: BuildHandle, evidence_id: str, state: ReviewState, reviewer: str) -> Evidence: ...
+    def set_evidence_state(self, context: RequestContext, build: BuildHandle, evidence_id: str, state: EvidenceState, validator: str) -> Evidence: ...
     def add_claim(self, context: RequestContext, build: BuildHandle, edge: Edge) -> Edge: ...
     def attach_evidence(self, context: RequestContext, build: BuildHandle, edge_id: str, links: tuple[ClaimEvidence, ...]) -> Edge: ...
-    def review_claim(self, context: RequestContext, build: BuildHandle, edge_id: str, state: ReviewState, reviewer: str) -> Edge: ...
+    def set_claim_state(self, context: RequestContext, build: BuildHandle, edge_id: str, state: EvidenceState, validator: str) -> Edge: ...
     def set_manifest(self, context: RequestContext, build: BuildHandle, manifest: GraphManifest) -> None: ...
     def index_chunks(self, context: RequestContext, build: BuildHandle, blocks: tuple[SearchChunk, ...]) -> None: ...
     def inspect_build(self, context: RequestContext, build: BuildHandle) -> GraphSnapshot: ...
@@ -316,7 +316,7 @@ class SQLiteGraphStore:
         if evidence.review_state != row["review_state"] or evidence.id != row["evidence_id"]:
             raise GraphIntegrityError("Stored evidence metadata is inconsistent.")
         if evidence.review_state != "proposed" and not row["reviewer"]:
-            raise GraphIntegrityError("Reviewed evidence lacks trusted review provenance.")
+            raise GraphIntegrityError("Validated evidence lacks validation provenance.")
         return evidence
 
     def _evidence(self, db: sqlite3.Connection, scope: RevisionScope, evidence_id: str) -> Evidence:
@@ -328,14 +328,14 @@ class SQLiteGraphStore:
         return self._evidence_from_row(row)
 
     def add_evidence(self, context: RequestContext, build: BuildHandle, evidence: Evidence) -> Evidence:
-        """Persist candidate evidence without allowing a provider to approve its own result."""
+        """Persist candidate evidence without accepting a provider-supplied state."""
         with self._transaction(write=True) as db:
             revision = self._require_build(db, context, build)
             scope = build.scope
             if not isinstance(evidence, Evidence) or evidence.source_revision != scope.revision:
                 raise GraphIntegrityError("Evidence must use the build's source revision.")
             if evidence.review_state != "proposed":
-                raise GraphIntegrityError("New evidence must be proposed; use separate trusted review.")
+                raise GraphIntegrityError("New evidence must be proposed; use separate validation.")
             spec = RevisionSpec(**json.loads(revision["spec_json"]))
             validate_location(spec, evidence.location)
             if spec.mode == "live" and evidence.extraction_method == "prepared_fixture":
@@ -353,19 +353,19 @@ class SQLiteGraphStore:
             self._touch(db, scope)
             return evidence
 
-    def review_evidence(self, context: RequestContext, build: BuildHandle, evidence_id: str,
-                        state: ReviewState, reviewer: str) -> Evidence:
-        """Record a separate trusted review and invalidate affected accepted claims."""
-        require_text(reviewer, "reviewer")
+    def set_evidence_state(self, context: RequestContext, build: BuildHandle, evidence_id: str,
+                        state: EvidenceState, validator: str) -> Evidence:
+        """Record a separate validation and invalidate affected accepted claims."""
+        require_text(validator, "validator")
         if state not in ("accepted", "disputed", "rejected"):
-            raise InputValidationError("Trusted review requires an accepted, disputed or rejected state.")
+            raise InputValidationError("Validation requires an accepted, disputed or rejected state.")
         with self._transaction(write=True) as db:
             self._require_build(db, context, build)
             scope = build.scope
             existing = self._evidence(db, scope, evidence_id)
             revised = replace(existing, review_state=state)
             db.execute(f"UPDATE evidence SET record_json=?, review_state=?, reviewer=? WHERE {_SCOPE_WHERE} AND evidence_id=?",
-                       (canonical_json(record_dict(revised)), state, reviewer, *scope.key, evidence_id))
+                       (canonical_json(record_dict(revised)), state, validator, *scope.key, evidence_id))
             # A supporting source changed state, or contradictory support became unresolved.
             db.execute(f"UPDATE edges SET status='disputed', reviewer=NULL WHERE {_SCOPE_WHERE} AND status='accepted' AND edge_id IN "
                        f"(SELECT edge_id FROM claim_evidence WHERE {_SCOPE_WHERE} AND evidence_id=? AND ((role='supports' AND ?!='accepted') OR (role='contradicts' AND ?!='rejected')))",
@@ -381,7 +381,7 @@ class SQLiteGraphStore:
         conditions = db.execute(f"SELECT condition_id FROM edge_conditions WHERE {_SCOPE_WHERE} AND edge_id=? ORDER BY condition_id",
                                 (*scope.key, row["edge_id"])).fetchall()
         if row["status"] == "accepted" and not row["reviewer"]:
-            raise GraphIntegrityError("Accepted claim lacks trusted review provenance.")
+            raise GraphIntegrityError("Accepted claim lacks validation provenance.")
         return Edge(scope, row["edge_id"], row["subject_id"], row["predicate"], row["object_id"],
                     json.loads(row["literal_json"]) if row["literal_json"] is not None else None,
                     bool(row["polarity"]), tuple(json.loads(row["qualifiers_json"])),
@@ -465,10 +465,10 @@ class SQLiteGraphStore:
                 self._touch(db, build.scope)
             return self._edge(db, build.scope, edge_id)
 
-    def review_claim(self, context: RequestContext, build: BuildHandle, edge_id: str,
-                     state: ReviewState, reviewer: str) -> Edge:
-        """Review a claim separately, quarantining conflicting accepted facts."""
-        require_text(reviewer, "reviewer")
+    def set_claim_state(self, context: RequestContext, build: BuildHandle, edge_id: str,
+                     state: EvidenceState, validator: str) -> Edge:
+        """Validate a claim separately, quarantining conflicting accepted facts."""
+        require_text(validator, "validator")
         if state not in ("accepted", "disputed", "rejected"):
             raise InputValidationError("Invalid trusted claim review state.")
         with self._transaction(write=True) as db:
@@ -491,7 +491,7 @@ class SQLiteGraphStore:
                         if other.status == "accepted":
                             db.execute(f"UPDATE edges SET status='disputed', reviewer=NULL WHERE {_SCOPE_WHERE} AND edge_id=?", (*scope.key, other.id))
             db.execute(f"UPDATE edges SET status=?, reviewer=? WHERE {_SCOPE_WHERE} AND edge_id=?",
-                       (state, reviewer, *scope.key, edge_id))
+                       (state, validator, *scope.key, edge_id))
             self._touch(db, scope)
             return self._edge(db, scope, edge_id)
 
@@ -617,7 +617,7 @@ class SQLiteGraphStore:
             return self._snapshot(db, ref.scope, row)
 
     def validate_graph(self, context: RequestContext, build: BuildHandle) -> ValidationReport:
-        """Review a consistent authorised build generation for publication readiness."""
+        """Inspect a consistent authorised build generation for publication readiness."""
         return check_graph(self.inspect_build(context, build))
 
     def publish_revision(self, context: RequestContext, build: BuildHandle,

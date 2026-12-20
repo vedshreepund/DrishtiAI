@@ -16,9 +16,9 @@
 
 The pipeline's measured accuracy, latency and cost are for Gemini. Bedrock would add a provider without evidence it is better and would discard that evaluation. Gemini runs outside AWS; data sent: the uploaded video (deleted from the Files API after analysis) and tutor context. If data residency requires AWS-only processing, a Bedrock observer can implement the same `observe_window` interface.
 
-## ADR-4: Automatic review for uploads, labelled
+## ADR-4: Automatic validation, labelled
 
-The pipeline publishes nothing without an independent reviewer. Uploaded videos have no teacher in the loop, so `AutomaticReviewer` accepts only facts from observations the model did not mark uncertain. Every description carries `reviewState: "automatic"` and the player shows "generated automatically … not checked by a teacher". The PDF/YouTube lesson path keeps mandatory human review.
+Uploads and YouTube share the same uncertainty and relevance checks. Only relevant observations without an uncertainty flag can support narration. The player identifies AI descriptions and estimated timings.
 
 ## ADR-5: No invented numbers
 

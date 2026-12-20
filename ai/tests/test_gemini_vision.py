@@ -1,7 +1,7 @@
-"""Provider-independent tests for Gemini PDF vision, the PNG encoder and the human review queue.
+"""Provider-independent tests for Gemini PDF vision, the PNG encoder and the evidence validation.
 
 A fake Gemini client is used: these verify request construction, schema conversion, box handling,
-review gating and graph publication. They are NOT evidence of real OCR or vision accuracy
+evidence filtering and graph publication. They are NOT evidence of real OCR or vision accuracy
 (see scripts/live_pdf.py and docs/evidence for live runs).
 """
 
@@ -26,8 +26,6 @@ from pipeline.live.pdf import CropRef, LivePdfAnalysis
 from pipeline.ports import LivePorts, SourceRequest
 from pipeline.reasoning.engine import ReasoningEngine
 from pipeline.reasoning.intent import RuleIntentProvider
-from pipeline.review.__main__ import main as review_main
-from pipeline.review.queue import FileReviewQueue, candidate_key
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "curves.pdf"
 CONFIG = PipelineConfig(mode="live")
@@ -96,6 +94,10 @@ class GeminiVisionTests(unittest.TestCase):
         self.assertTrue(part.inline_data.data.startswith(b"\x89PNG"))
         self.assertEqual(adapter.calls[0].kind, "ocr")
 
+    def test_empty_visual_cannot_supply_evidence(self):
+        with self.assertRaises(OutputValidationError):
+            vision(lambda *args: {}).inspect(CROP, "", (), REQUEST)
+
     def test_figure_candidate_conversion(self):
         def respond(instruction, contents):
             context = json.loads(contents[1].split("Context: ", 1)[1])
@@ -120,37 +122,10 @@ class GeminiVisionTests(unittest.TestCase):
             vision(lambda *a: {"lines": "x"}).extract(CROP, REQUEST)
 
 
-class ReviewQueueTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-
-    def test_pending_until_a_person_decides(self):
-        queue = FileReviewQueue(self.tmp.name)
-        span = vision(lambda *a: {"lines": [{"text": "x = 2", "box_2d": [0, 0, 500, 500]}]}).extract(CROP, REQUEST)[0]
-        before = queue.version
-        self.assertFalse(queue.approve(span, CROP, REQUEST))
-        pending = queue.pending()
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0]["candidate"]["text"], "x = 2")
-        self.assertTrue((queue.pending_dir / pending[0]["image"]).read_bytes().startswith(b"\x89PNG"))
-        with self.assertRaises(InputValidationError):
-            queue.decide([pending[0]["key"]], "approved", "")
-        with self.assertRaises(InputValidationError):
-            queue.decide(["unknown"], "approved", "tester")
-        self.assertEqual(review_main(["approve", pending[0]["key"], "--reviewer", "tester", "--root", self.tmp.name]), 0)
-        reloaded = FileReviewQueue(self.tmp.name)
-        self.assertNotEqual(reloaded.version, before)
-        self.assertTrue(reloaded.approve(span, CROP, REQUEST))
-        self.assertEqual(reloaded.pending(), [])
-        changed = CropRef(1, CROP.box, 2, 2, 6, bytes(12))
-        self.assertNotEqual(candidate_key(span, changed), pending[0]["key"])  # different pixels, new review
-
-
-class HumanReviewedPdfWiringTests(unittest.TestCase):
+class AutomaticPdfWiringTests(unittest.TestCase):
     """MOCK wiring: canned vision output on the real bundled PDF through LivePdfAnalysis and reasoning."""
 
-    def test_unreviewed_then_reviewed_publication(self):
+    def test_automatic_publication(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = SQLiteGraphStore()
@@ -165,60 +140,19 @@ class HumanReviewedPdfWiringTests(unittest.TestCase):
         model = vision(respond)
 
         def run(lesson_id):
-            queue = FileReviewQueue(tmp.name)
-            adapter = LivePdfAnalysis(store, vision=model, reviewer=queue, provider_version=model.version,
-                                      review_version=queue.version)
+            adapter = LivePdfAnalysis(store, vision=model, provider_version=model.version)
             engine = ReasoningEngine(store, RuleIntentProvider(), CONFIG)
             access = LiveGraphAccess(store)
             ctx = RequestContext("owner", "session", (lesson_id,), "en", "request")
             ai = Pipeline.live(CONFIG, ctx, LivePorts(adapter, Mock(), reasoning=engine, retrieval=access, evidence=access))
-            return ai, ai.pdf(SAMPLE, lesson_id=lesson_id), queue
+            return ai, ai.pdf(SAMPLE, lesson_id=lesson_id)
 
-        ai, lesson, queue = run("lesson")
-        self.assertTrue(any("awaiting review" in w for w in lesson["warnings"]))
-        self.assertFalse(any("dashed curve in shared figure" in (b.get("description") or "") for b in lesson["pages"][0]["blocks"]))
-        keys = [item["key"] for item in queue.pending()]
-        self.assertTrue(keys)
-        queue.decide(keys, "approved", "tester")
-
-        ai, lesson, _ = run("lesson")
+        ai, lesson = run("lesson")
         block = next(b for b in lesson["pages"][0]["blocks"] if "dashed curve in shared figure" in (b.get("description") or ""))
         focus = Focus("lesson", lesson["revision"], block["id"], PdfLocation(1, block["id"]), 0, block["visual_id"], 3)
         answer = ai.ask_detailed(focus, "How much higher is this one than the solid one?", "session", "turn")
         self.assertEqual(answer.status, "answered")
         self.assertIn("4 units higher", answer.answer)
-
-
-class ReviewWorkflowTests(unittest.TestCase):
-    def test_page_import_and_stale_clearing(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        queue = FileReviewQueue(tmp.name)
-        model = vision(lambda *a: {"lines": [{"text": "a = 1", "box_2d": [0, 0, 100, 900]},
-                                            {"text": "b = 2", "box_2d": [500, 0, 400, 900]},  # degenerate box
-                                            {"text": "c = 3", "box_2d": [200, 0, 300, 900]}]})
-        spans = model.extract(CROP, REQUEST)
-        self.assertEqual([s.text for s in spans], ["a = 1", "c = 3"])
-        self.assertEqual(model.skipped_lines, 1)
-        for span in spans:
-            queue.approve(span, CROP, REQUEST)
-        page = (Path(tmp.name) / "review.html")
-        from pipeline.review.html import build_review_page
-        self.assertEqual(build_review_page(queue), page)
-        text = page.read_text(encoding="utf-8")
-        self.assertIn("a = 1", text)
-        self.assertIn("pending/", text)
-        first, second = [item["key"] for item in queue.pending()]
-        decisions = Path(tmp.name) / "review_decisions.json"
-        decisions.write_text(json.dumps({first: "approved", second: "rejected"}), encoding="utf-8")
-        self.assertEqual(review_main(["import", str(decisions), "--reviewer", "tester", "--root", tmp.name]), 0)
-        reloaded = FileReviewQueue(tmp.name)
-        self.assertEqual(sorted(reloaded.approve(s, CROP, REQUEST) for s in spans), [False, True])
-        other = vision(lambda *a: {"lines": [{"text": "stale", "box_2d": [0, 0, 100, 900]}]}).extract(CROP, REQUEST)[0]
-        reloaded.approve(other, CROP, REQUEST)
-        self.assertEqual(reloaded.clear_undecided("lesson"), 1)
-        self.assertEqual(reloaded.pending(), [])
-        self.assertTrue(reloaded.approve(spans[0], CROP, REQUEST) or reloaded.approve(spans[1], CROP, REQUEST))
 
 
 class FunctionLabelTests(unittest.TestCase):
@@ -232,17 +166,13 @@ class FunctionLabelTests(unittest.TestCase):
                                    "series": [{"label": "f(x)", "style": "solid"}, {"label": "g(x)", "style": "dashed"}],
                                    "series_units": [{"label": "f(x)", "unit": "unitless"}, {"label": "g(x)", "unit": "unitless"}],
                                    "arrows": [], "cells": []})
-        queue = FileReviewQueue(tmp.name)
         def run():
-            q = FileReviewQueue(tmp.name)
-            adapter = LivePdfAnalysis(store, vision=model, reviewer=q, provider_version=model.version, review_version=q.version)
+            adapter = LivePdfAnalysis(store, vision=model, provider_version=model.version)
             access = LiveGraphAccess(store)
             ai = Pipeline.live(CONFIG, CTX, LivePorts(adapter, Mock(), reasoning=ReasoningEngine(store, RuleIntentProvider(), CONFIG),
                                                       retrieval=access, evidence=access))
-            return ai, ai.pdf(SAMPLE, lesson_id="lesson"), q
-        _, _, q = run()
-        q.decide([i["key"] for i in q.pending()], "approved", "tester")
-        ai, lesson, _ = run()
+            return ai, ai.pdf(SAMPLE, lesson_id="lesson")
+        ai, lesson = run()
         block = next(b for b in lesson["pages"][0]["blocks"] if "g(x): dashed" in (b.get("description") or ""))
         focus = Focus("lesson", lesson["revision"], block["id"], PdfLocation(1, block["id"]), 0, block["visual_id"], 3)
         answer = ai.ask_detailed(focus, "How much higher is this one than the solid one?", "session", "turn")
@@ -251,8 +181,8 @@ class FunctionLabelTests(unittest.TestCase):
 
 
 class VisionCacheTests(unittest.TestCase):
-    def test_same_crop_reuses_reading_so_review_keys_stay_stable(self):
-        """Live finding: a second model call returned different text, orphaning every review decision."""
+    def test_same_crop_reuses_reading_without_another_model_call(self):
+        """Live finding: a second model call returned different text."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         replies = iter(["first reading", "second reading", "third reading"])
@@ -264,8 +194,6 @@ class VisionCacheTests(unittest.TestCase):
         again = adapter()
         self.assertEqual(again.extract(CROP, REQUEST), first)
         self.assertEqual((again.cache_hits, len(again.calls), len(models.requests)), (1, 0, 1))
-        queue = FileReviewQueue(tmp.name)
-        self.assertEqual(candidate_key(first[0], CROP), candidate_key(again.extract(CROP, REQUEST)[0], CROP))
         other = CropRef(1, CROP.box, 2, 2, 6, bytes(12))
         self.assertEqual(adapter().extract(other, REQUEST)[0].text, "second reading")  # different pixels -> new call
 
@@ -284,18 +212,7 @@ class VisionCacheTests(unittest.TestCase):
         self.assertEqual(list(Path(tmp.name).glob("*.json")), [])
 
 
-class ReviewabilityTests(unittest.TestCase):
-    """Live finding: reviewers could not tell which OCR fragment ("25") was meant, so all were rejected."""
-
-    def test_ocr_review_image_highlights_the_line(self):
-        from pipeline.review.queue import highlight
-        crop = CropRef(1, (0, 0, 1, 1), 20, 10, 60, bytes([255]) * 600)
-        marked = highlight(crop, (0.25, 0.2, 0.75, 0.8), thickness=1)
-        y0, x0 = int(0.2 * 9), int(0.25 * 19)
-        self.assertEqual(marked[y0 * 60 + x0 * 3:y0 * 60 + x0 * 3 + 3], b"\xe0\x10\x10")
-        self.assertEqual(marked[0:3], b"\xff\xff\xff")
-        self.assertEqual(len(marked), len(crop.pixels))
-
+class RoutingTests(unittest.TestCase):
     def test_native_pages_send_figures_to_vision_only(self):
         store = SQLiteGraphStore()
         self.addCleanup(store.close)

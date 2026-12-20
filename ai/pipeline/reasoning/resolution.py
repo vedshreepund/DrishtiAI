@@ -64,8 +64,8 @@ def build_glossary(snapshot: GraphSnapshot, focus: Focus) -> tuple[str, ...]:
     return tuple(result)
 
 
-def reviewed_relation(snapshot: GraphSnapshot, edge: Edge, focus: Focus) -> bool:
-    """Check positive reviewed support for entity binding without assuming unknown conditions."""
+def supported_relation(snapshot: GraphSnapshot, edge: Edge, focus: Focus) -> bool:
+    """Check positive validated support for entity binding without assuming unknown conditions."""
     if edge.scope != snapshot.ref.scope or edge.status != "accepted" or not edge.polarity or edge.condition_ids or edge.qualifiers:
         return False
     evidence = {item.id: item for item in snapshot.evidence}
@@ -87,7 +87,7 @@ def _display_choices(snapshot: GraphSnapshot, ids: tuple[str, ...]) -> tuple[str
 
 
 def _rank_style(snapshot: GraphSnapshot, focus: Focus, mention: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
-    """Resolve a style label only through reviewed HAS_STYLE relationships."""
+    """Resolve a style label only through validated HAS_STYLE relationships."""
     normalized = normalize_label(mention).removeprefix("the ")
     nodes = {node.id: node for node in snapshot.nodes}
     time_ms = focus.location.time_ms if isinstance(focus.location, VideoLocation) else None
@@ -102,7 +102,7 @@ def _rank_style(snapshot: GraphSnapshot, focus: Focus, mention: str) -> tuple[tu
     selected_parents = {nodes[node_id].parent_id for node_id in selected}
     results = []
     for edge in snapshot.edges:
-        if edge.predicate == "HAS_STYLE" and edge.object_id in matching_labels and edge.subject_id in visible and reviewed_relation(snapshot, edge, focus):
+        if edge.predicate == "HAS_STYLE" and edge.object_id in matching_labels and edge.subject_id in visible and supported_relation(snapshot, edge, focus):
             node = nodes[edge.subject_id]
             if node.kind not in _MATH_KINDS:
                 continue
@@ -115,14 +115,14 @@ def _rank_style(snapshot: GraphSnapshot, focus: Focus, mention: str) -> tuple[tu
 
 
 def _other_curve(snapshot: GraphSnapshot, focus: Focus, relative_to: str | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Resolve 'other' only among reviewed series of the same selected figure."""
+    """Resolve 'other' only among validated series of the same selected figure."""
     if relative_to is None:
         result = anchor_candidates(snapshot, focus, "this one")
         selected = [candidate.node_id for candidate in result.candidates if any(node.id == candidate.node_id and node.kind == "curve" for node in snapshot.nodes)]
         if len(selected) != 1:
             return (), ()
         relative_to = selected[0]
-    edges = [edge for edge in snapshot.edges if edge.predicate == "HAS_SERIES" and reviewed_relation(snapshot, edge, focus)]
+    edges = [edge for edge in snapshot.edges if edge.predicate == "HAS_SERIES" and supported_relation(snapshot, edge, focus)]
     parents = {edge.subject_id for edge in edges if edge.object_id == relative_to}
     others = tuple(sorted({edge.object_id for edge in edges if edge.subject_id in parents and edge.object_id != relative_to}))
     if len(others) != 1:
@@ -133,7 +133,7 @@ def _other_curve(snapshot: GraphSnapshot, focus: Focus, relative_to: str | None)
 
 def resolve_mention(snapshot: GraphSnapshot, focus: Focus, mention: str, kinds: set[str],
                     relative_to: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Resolve a mention to tied best candidates and independently reviewed binding claims."""
+    """Resolve a mention to tied best candidates and validated binding claims."""
     normalized = normalize_label(mention)
     if normalized in _OTHER and "curve" in kinds:
         return _other_curve(snapshot, focus, relative_to)
@@ -217,7 +217,7 @@ def _table_parent(snapshot: GraphSnapshot, node_id: str | None) -> str | None:
 
 
 def resolve_entities(intent: IntentCandidate, focus: Focus, snapshot: GraphSnapshot) -> BoundIntent:
-    """Bind operands and parameters against the scoped focus and reviewed graph, preserving missing slots."""
+    """Bind operands and parameters against the scoped focus and validated graph, preserving missing slots."""
     validate_focus(snapshot, focus)
     operation = intent.operation
     mentions = list(intent.mentions)

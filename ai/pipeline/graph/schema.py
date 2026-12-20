@@ -10,9 +10,9 @@ from typing import Literal
 from ..contracts import Evidence, Lesson, Location, PdfLocation, VideoLocation, require_integer, require_number, require_text, require_text_tuple
 from ..errors import InputValidationError, PipelineError
 
-ReviewState = Literal["proposed", "accepted", "disputed", "rejected"]
+EvidenceState = Literal["proposed", "accepted", "disputed", "rejected"]
 LiteralValue = str | int | float | bool
-REVIEW_STATES = ("proposed", "accepted", "disputed", "rejected")
+EVIDENCE_STATES = ("proposed", "accepted", "disputed", "rejected")
 NODE_KINDS = frozenset({"document", "page", "section", "example", "block", "figure", "curve", "equation", "point",
                         "table", "row", "column", "cell", "unit", "label", "condition", "diagram_component",
                         "caption", "footnote", "observation", "visual_state", "concept"})
@@ -31,7 +31,7 @@ class GraphNotFoundError(GraphError):
 
 
 class GraphIntegrityError(GraphError):
-    """Graph references or reviewed facts violate graph invariants."""
+    """Graph references or validated facts violate graph invariants."""
 
 
 def canonical_json(value: object) -> str:
@@ -233,7 +233,7 @@ class Edge:
     qualifiers: tuple[str, ...]
     condition_ids: tuple[str, ...]
     evidence: tuple[ClaimEvidence, ...]
-    status: ReviewState
+    status: EvidenceState
     extraction_version: str
 
     def __post_init__(self) -> None:
@@ -249,7 +249,7 @@ class Edge:
             require_text(self.literal, "literal")
         elif type(self.literal) is not bool:
             require_number(self.literal, "literal")
-        if type(self.polarity) is not bool or self.status not in REVIEW_STATES:
+        if type(self.polarity) is not bool or self.status not in EVIDENCE_STATES:
             raise InputValidationError("Claim requires explicit polarity and valid status.")
         require_text_tuple(self.qualifiers, "qualifiers")
         require_text_tuple(self.condition_ids, "condition_ids")
@@ -363,7 +363,7 @@ class ValidationReport:
 
     @property
     def valid(self) -> bool:
-        """Return whether the reviewed graph has no blocking integrity errors."""
+        """Return whether the validated graph has no blocking integrity errors."""
         return not self.errors
 
 

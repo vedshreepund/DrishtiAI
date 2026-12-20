@@ -72,7 +72,7 @@ jobs:
             AI_SERVICE_URL=http://127.0.0.1:8000 AI_SERVICE_API_KEY=$KEY npx tsx src/server.ts &)
           (AI_SERVICE_API_KEY=$KEY STORAGE_MODE=backend-mock BACKEND_INTERNAL_URL=http://127.0.0.1:4000 \
             ANALYSIS_ROOT=$RUNNER_TEMP/analysis python scripts/e2e/ai_with_test_double.py --port 8000 &)
-          npx --yes wait-on -t 60000 http://127.0.0.1:4000/api/health http://127.0.0.1:8000/health
+          npx --yes wait-on -t 120000 http-get://127.0.0.1:4000/api/health http-get://127.0.0.1:8000/health
       - run: scripts/e2e/make-test-video.sh $RUNNER_TEMP/lesson.mp4
       - run: node tests/integration/upload-to-descriptions.e2e.mjs $RUNNER_TEMP/lesson.mp4
       - run: node tests/integration/failure-scenarios.e2e.mjs

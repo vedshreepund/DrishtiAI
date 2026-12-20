@@ -1,8 +1,7 @@
 """Gemini vision adapters for PDF regions: OCR (OCRPort) and figure/table/equation reading (FigurePort).
 
 Design §4 ocr_region and inspect_figure. Only rendered crops of the authorised PDF and nearby page
-text are sent. Every result is a *proposal*: spans are returned with review="proposed" and figure
-candidates are only published after an independent ReviewPort approval (human review queue).
+text are sent. The graph builder validates typed proposals before use.
 
 Boxes: Gemini returns box_2d as [ymin, xmin, ymax, xmax] on a 0-1000 grid relative to the crop.
 These are model estimates, not measured glyph geometry; they are validated, converted to the
@@ -116,7 +115,7 @@ class GeminiPdfVision:
     """OCRPort and FigurePort backed by a Gemini vision model."""
 
     def __init__(self, model: str, *, api_key: str | None = None, client: object | None = None,
-                 timeout_seconds: int = 60, max_calls: int = 200, cache_dir: str | Path | None = None) -> None:
+                 timeout_seconds: int = 60, max_calls: int = 200, cache_only: bool = False, cache_dir: str | Path | None = None) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ConfigurationError("Set DRISHTIAI_PDF_MODEL to a Gemini vision model identifier.")
         if type(max_calls) is not int or max_calls <= 0:
@@ -126,12 +125,14 @@ class GeminiPdfVision:
         self.calls: list[VisionCallRecord] = []
         self.errors: list[str] = []  # provider error status/messages (no image or document text)
         self.skipped_lines = 0  # OCR lines dropped because their box or text failed validation
-        # Model outputs are not bit-reproducible, so each reading is stored and reused for the same adapter
-        # version and crop. This keeps human review decisions valid across re-runs and avoids repeat cost.
+        # Cache successful readings by version and crop.
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         self.cache_hits = 0
         if self.cache_dir is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_only = cache_only
+        if cache_only:
+            return
         if client is None:
             key = api_key or require_secret("GEMINI_API_KEY")
             try:
@@ -165,6 +166,8 @@ class GeminiPdfVision:
             if isinstance(payload, dict):
                 self.cache_hits += 1
                 return payload
+        if self.cache_only:
+            raise ConfigurationError("Missing cached lesson reading.")
         if len(self.calls) >= self.max_calls:
             raise ProviderError("Vision adapter call budget for this process is exhausted.")
         image = encode_rgb_png(crop.width, crop.height, crop.stride, crop.pixels)
@@ -231,11 +234,13 @@ class GeminiPdfVision:
         return tuple(spans)
 
     def inspect(self, crop: CropRef, caption: str, nearby_text: tuple[str, ...], request: SourceRequest) -> FigureCandidate:
-        """FigurePort: read a visual region into a typed, unreviewed FigureCandidate."""
+        """FigurePort: read a visual region into a typed FigureCandidate."""
         context = {"caption": caption or None, "nearby_page_text": list(nearby_text[:128])}
         payload = self._request("figure", crop, "Read this visual region. Context: " + json.dumps(context, ensure_ascii=False),
                                 FIGURE_INSTRUCTION, FIGURE_SCHEMA)
-        description = _clean(payload.get("description")) or "Visual region; no readable content reported."
+        description = _clean(payload.get("description"))
+        if not description:
+            raise OutputValidationError("Missing visual description.")
         labels = tuple(dict.fromkeys(v for v in map(_clean, (payload.get("labels") or [])[:100]) if v))
         axes = tuple(v for v in map(_clean, (payload.get("axes") or [])[:10]) if v)
         series = tuple((_clean(item.get("label")), _clean(item.get("style"))) for item in (payload.get("series") or [])[:50]

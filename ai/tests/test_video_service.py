@@ -170,6 +170,14 @@ class AnalysisTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_placeholder_credentials_are_not_ready(self):
+        self.service.model = "set-me"
+        self.service.env["GEMINI_API_KEY"] = " set-me "
+        checks = self.service.readiness()
+        self.assertFalse(checks["videoModel"])
+        self.assertFalse(checks["geminiKey"])
+
+    @mock.patch.dict(os.environ, YOUTUBE_API_KEY="")
     def test_real_video_goes_through_pipeline_algorithms(self):
         out = self.service.analyse(request())
         self.assertEqual(out.status, "completed")

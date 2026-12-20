@@ -1,8 +1,8 @@
 """Gemini multimodal observation of public YouTube clips (design §5 observe_window), VideoObservationPort.
 
 Only the public YouTube URL and clip offsets are sent. Gemini returns proposals, separated into what is visible
-on screen and what is spoken, with estimated timestamps. Every proposal is reviewed by a person before it is
-published (VideoReviewPort). Timestamps are model estimates and are labelled as such (timing_basis="estimate").
+on screen and what is spoken. The pipeline validates observations before use.
+Timestamps are model estimates (timing_basis="estimate").
 
 Gemini is asked for timestamps from the start of the full video; they are converted to the clip-relative
 milliseconds the pipeline expects. Observations outside the clip are clamped when within a small tolerance and
@@ -97,7 +97,7 @@ class GeminiVideoObserver:
     """VideoObservationPort: metadata from an injected resolver, observations from Gemini."""
 
     def __init__(self, model: str, metadata, *, api_key: str | None = None, client: object | None = None,
-                 fps: float = 1.0, cache_dir: str | Path | None = None, max_calls: int = 40,
+                 fps: float = 1.0, cache_only: bool = False, cache_dir: str | Path | None = None, max_calls: int = 40,
                  timeout_seconds: int = 300) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ConfigurationError("Set DRISHTIAI_VIDEO_MODEL to a Gemini video-capable model identifier.")
@@ -112,6 +112,9 @@ class GeminiVideoObserver:
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         if self.cache_dir is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.cache_only = cache_only
+        if cache_only:
+            return
         if client is None:
             key = api_key or require_secret("GEMINI_API_KEY")
             try:
@@ -152,6 +155,8 @@ class GeminiVideoObserver:
             cache = self.cache_dir / f"video-{key}.json"
             if cache.is_file():
                 return json.loads(cache.read_text(encoding="utf-8")), True, None
+        if self.cache_only:
+            raise ConfigurationError("Missing cached lesson reading.")
         if sum(not call.cached for call in self.calls) >= self.max_calls:
             raise ProviderError("Video adapter call budget for this process is exhausted.")
         config = {"system_instruction": INSTRUCTION, "response_mime_type": "application/json",

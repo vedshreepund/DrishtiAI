@@ -1,6 +1,6 @@
 """Graph naming and resolution rules found by live questions on the owner's PDFs (Phase 5).
 
-Canned, reviewed vision readings on a synthetic image PDF; fixed intent candidates; real resolver and reasoning.
+Canned, validated vision readings on a synthetic image PDF; fixed intent candidates; real resolver and reasoning.
 """
 
 import unittest
@@ -18,11 +18,6 @@ from test_live_pdf import image_pdf
 
 CONFIG = PipelineConfig(mode="live")
 CTX = RequestContext("owner", "session", ("lesson",), "en", "request")
-
-
-class Approve:
-    def approve(self, candidate, crop, request):
-        return True  # stands in for a recorded human decision
 
 
 class Reading:
@@ -60,8 +55,8 @@ class GraphNamingTests(unittest.TestCase):
         self.addCleanup(store.close)
         intent = FixedIntent()
         access = LiveGraphAccess(store)
-        ai = Pipeline.live(CONFIG, CTX, LivePorts(LivePdfAnalysis(store, vision=Reading(reading), reviewer=Approve(),
-                                                                  provider_version="v", review_version="r"),
+        ai = Pipeline.live(CONFIG, CTX, LivePorts(LivePdfAnalysis(store, vision=Reading(reading),
+                                                                  provider_version="v"),
                                                   Mock(), reasoning=ReasoningEngine(store, intent, CONFIG),
                                                   retrieval=access, evidence=access))
         lesson = ai.pdf(image_pdf(), lesson_id="lesson")
@@ -88,8 +83,8 @@ class GraphNamingTests(unittest.TestCase):
                         {"operation": "VALUE_AT", "mentions": ["the height"], "x": "2", "missing_slots": [], "spans": []})
 
         access = LiveGraphAccess(store)
-        ai = Pipeline.live(CONFIG, CTX, LivePorts(LivePdfAnalysis(store, vision=Reading(TABLE), reviewer=Approve(),
-                                                                  provider_version="v", review_version="r"),
+        ai = Pipeline.live(CONFIG, CTX, LivePorts(LivePdfAnalysis(store, vision=Reading(TABLE),
+                                                                  provider_version="v"),
                                                   Mock(), reasoning=ReasoningEngine(store, TwoReadings(), CONFIG),
                                                   retrieval=access, evidence=access))
         lesson = ai.pdf(image_pdf(), lesson_id="lesson")
@@ -146,8 +141,8 @@ class PlainNumberEquationTests(unittest.TestCase):
         self.addCleanup(store.close)
         intent = FixedIntent()
         access = LiveGraphAccess(store)
-        ai = Pipeline.live(CONFIG, CTX, LivePorts(LivePdfAnalysis(store, vision=Reading(reading), reviewer=Approve(),
-                                                                  provider_version="v", review_version="r"),
+        ai = Pipeline.live(CONFIG, CTX, LivePorts(LivePdfAnalysis(store, vision=Reading(reading),
+                                                                  provider_version="v"),
                                                   Mock(), reasoning=ReasoningEngine(store, intent, CONFIG),
                                                   retrieval=access, evidence=access))
         lesson = ai.pdf(sample, lesson_id="lesson")

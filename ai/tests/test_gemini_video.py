@@ -1,6 +1,6 @@
-"""Provider-independent tests for Phase 6 video adapters and human-reviewed video publication.
+"""Provider-independent tests for Phase 6 video adapters and automatically validated video publication.
 
-Fake Gemini and fake YouTube metadata are used: these verify parsing, timing conversion, caching, review gating
+Fake Gemini and fake YouTube metadata are used: these verify parsing, timing conversion, caching, evidence filtering
 and past-only answers, NOT real video understanding (see scripts/live_video.py for live runs).
 """
 
@@ -22,8 +22,6 @@ from pipeline.live.video_graph import LiveVideoAnalyzer
 from pipeline.live.video_records import VideoMetadata, VideoPolicy, VideoRef, Window
 from pipeline.ports import LivePorts, SourceRequest
 from pipeline.reasoning.engine import ReasoningEngine
-from pipeline.review.html import build_review_page
-from pipeline.review.queue import FileReviewQueue
 
 VID = "abcDEF12345"
 CONFIG = PipelineConfig(mode="live")
@@ -134,7 +132,7 @@ class ObserverTests(unittest.TestCase):
 
 
 class ReviewedVideoTests(unittest.TestCase):
-    def test_unreviewed_then_reviewed_publication_and_past_only_answers(self):
+    def test_automatic_publication_and_past_only_answers(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = SQLiteGraphStore()
@@ -148,24 +146,16 @@ class ReviewedVideoTests(unittest.TestCase):
                 return ({"operation": "DESCRIBE", "mentions": [], "missing_slots": [], "spans": []},)
 
         def run():
-            queue = FileReviewQueue(tmp.name)
-            analyzer = LiveVideoAnalyzer(store, observer, model_version=observer.version, reviewer=queue,
-                                         review_version=queue.version, policy=policy)
+            analyzer = LiveVideoAnalyzer(store, observer, model_version=observer.version, policy=policy)
             access = LiveGraphAccess(store)
             ai = Pipeline.live(CONFIG, CTX, LivePorts(Mock(), analyzer, reasoning=ReasoningEngine(store, Describe(), CONFIG),
                                                       retrieval=access, evidence=access))
-            return ai, ai.youtube("https://www.youtube.com/watch?v=" + VID, lesson_id="video"), queue
+            return ai, ai.youtube("https://www.youtube.com/watch?v=" + VID, lesson_id="video")
 
-        ai, lesson, queue = run()
-        self.assertEqual(lesson["moments"], [])  # nothing is published before a person reviews it
-        pending = queue.pending()
-        self.assertEqual(len(pending), 4)  # 2 visible + 2 spoken facts; the out-of-clip observation was dropped
-        self.assertIn("&t=10s", pending[0]["candidate"]["link"] + pending[1]["candidate"]["link"] + pending[2]["candidate"]["link"])
-        self.assertIn("Video", build_review_page(queue).read_text(encoding="utf-8"))
-        queue.decide([item["key"] for item in pending], "approved", "tester")
+        ai, lesson = run()
         windows_called = len(observer._client.models.requests)
 
-        ai, lesson, _ = run()
+        ai, lesson = run()
         self.assertEqual(len(observer._client.models.requests), windows_called)  # served from the cache
         moments = sorted(lesson["moments"], key=lambda m: m["observed_ms"])
         self.assertEqual([m["observed_ms"] for m in moments], [40_000, 90_000])

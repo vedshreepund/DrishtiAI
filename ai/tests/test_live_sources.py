@@ -15,8 +15,8 @@ from pipeline.live.video_graph import LiveVideoAnalyzer
 from pipeline.ports import LivePorts
 from pipeline.reasoning.engine import ReasoningEngine
 from pipeline.reasoning.intent import RuleIntentProvider
-from test_live_pdf import FixtureReviewer, ReviewedWorksheetVision, SAMPLE
-from test_live_video_units import Provider, Reviewer, URL
+from test_live_pdf import ReviewedWorksheetVision, SAMPLE
+from test_live_video_units import Provider, URL
 from test_voice_session import PCM, QUESTION, StreamingSpeech
 
 
@@ -27,8 +27,7 @@ class LiveSourceIntegrationTests(unittest.TestCase):
         ctx = RequestContext("owner", "session", ("worksheet", "video"), "en", "request")
         config = PipelineConfig(mode="live")
         access = LiveGraphAccess(store)
-        video = LiveVideoAnalyzer(store, Provider(), model_version="controlled",
-                                  reviewer=Reviewer(), review_version="independent")
+        video = LiveVideoAnalyzer(store, Provider(), model_version="controlled")
         reasoner = ReasoningEngine(store, RuleIntentProvider(), config)
         ai = Pipeline.live(config, ctx, LivePorts(LivePdfAnalysis(store), video,
                          retrieval=access, evidence=access, reasoning=reasoner))
@@ -69,8 +68,8 @@ class WorksheetVoiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ctx = RequestContext("owner", "session", ("worksheet",), "en", "request")
         config = PipelineConfig(mode="live", provider_timeout_seconds=3)
         access = LiveGraphAccess(store)
-        pdf = LivePdfAnalysis(store, vision=ReviewedWorksheetVision(), reviewer=FixtureReviewer(),
-                              provider_version="controlled-vision", review_version="independent-fixture")
+        pdf = LivePdfAnalysis(store, vision=ReviewedWorksheetVision(),
+                              provider_version="controlled-vision")
         speech = StreamingSpeech(QUESTION)
         engine = ReasoningEngine(store, RuleIntentProvider(), config)
         ai = Pipeline.live(config, ctx, LivePorts(pdf, Mock(), speech=speech, retrieval=access,

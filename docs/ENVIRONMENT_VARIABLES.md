@@ -54,7 +54,7 @@ Columns: **Req** = required (R), optional (O), required in production (P). **AWS
 | `BACKEND_INTERNAL_URL` | with `backend-mock` | `http://localhost:4000` | Where mock objects are read | not set |
 | `PROFILE_URL` | R for lessons | `http://localhost:4000/api/users/me` | Token check for `/lessons` | host-config |
 | `WEB_ORIGIN` | R for lessons | `http://localhost:3000` | CORS for `/lessons` | CloudFront URL |
-| `LESSON_DB`, `REVIEW_ROOT`, `ANALYSIS_ROOT` | O | | Persistent paths | `/data/...` (image defaults) |
+| `LESSON_DB`, `LESSON_ROOT`, `ANALYSIS_ROOT` | O | | Persistent paths | `/data/...` (image defaults) |
 | `MAX_VIDEO_DURATION_SECONDS`, `MAX_ANALYSIS_SECONDS`, `MAX_VIDEO_BYTES` | O | `900`, `900`, `524288000` | Limits | host-config / default |
 | `MAX_MODEL_CALLS_PER_VIDEO`, `MAX_CONCURRENT_ANALYSES`, `ANALYSIS_QUEUE_WAIT_SECONDS` | O | `20`, `1`, `600` | Cost and load limits | default |
 | `ANALYSIS_CACHE_DAYS` | O | `7` | Retention of cached results | default |

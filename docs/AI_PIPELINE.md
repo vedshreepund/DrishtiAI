@@ -4,8 +4,8 @@ The AI code lives in `ai/`. It has two parts:
 
 | Part | Origin | What it is |
 |---|---|---|
-| `ai/pipeline/` | `pipeline` branch (152 commits, author Kaliagargi), merged with history | The tested AI library: Gemini adapters, knowledge graph, checked reasoning, learning, voice, human review. Unchanged by this integration. |
-| `ai/server.py`, `ai/live_bridge.py` | `develop` | Lesson service for PDFs and YouTube links with teacher review (`/lessons*`), see [LESSON_DEPLOYMENT.md](LESSON_DEPLOYMENT.md) |
+| `ai/pipeline/` | `pipeline` branch (152 commits, author Kaliagargi), merged with history | The tested AI library: Gemini adapters, knowledge graph, checked reasoning, learning, voice, automated evidence validation. |
+| `ai/server.py`, `ai/live_bridge.py` | `develop` | Lesson service for PDFs and YouTube links with automatic validation (`/lessons*`), see [LESSON_DEPLOYMENT.md](LESSON_DEPLOYMENT.md) |
 | `ai/video_service/` | integration branch | Internal API for **uploaded videos** and the video tutor, used only by Express |
 
 Library reference: [PIPELINE_LIBRARY_REFERENCE.md](PIPELINE_LIBRARY_REFERENCE.md). Pipeline design, evaluations and evidence: `ai/docs/`.
@@ -33,7 +33,7 @@ flowchart LR
     E --> F[pipeline: plan_windows\n60 s clips, 5 s overlap]
     F --> G[GeminiVideoObserver per clip\npipeline prompt + JSON schema]
     G --> H[pipeline: align_observations\ndedupe identical states]
-    H --> I[AutomaticReviewer]
+    H --> I[validate_observation]
     I --> J[pipeline: classify_gap\n+ transcript verbatim check]
     J --> K[pipeline: schedule_description\nsilences from transcript gaps]
     K --> L[Normalise to contract 1.1]
@@ -42,11 +42,11 @@ flowchart LR
 
 What each step reuses or adds:
 
-- **Reused unchanged:** `GeminiVideoObserver` (instruction, response schema, timestamp parsing, one retry on 429/5xx, per-clip cache, call budget), and `plan_windows`, `observe_window`, `align_observations`, `review_observation`, `classify_gap`, `schedule_description` from `pipeline/live/video.py`.
+- **Reused unchanged:** `GeminiVideoObserver` (instruction, response schema, timestamp parsing, one retry on 429/5xx, per-clip cache, call budget), and `plan_windows`, `observe_window`, `align_observations`, `validate_observation`, `classify_gap`, `schedule_description` from `pipeline/live/video.py`.
 - **Added (`video_service/uploaded_video.py`):**
   - `UploadedVideoRef`/`UploadedVideoMetadata`: the pipeline's `VideoRef` only accepts YouTube IDs by design, so uploads use a duck-typed equivalent pointing at the Gemini Files API URI.
   - `GeminiUploadedVideoObserver`: overrides only `_contents` (file URI + real MIME type instead of a YouTube URL).
-  - `AutomaticReviewer`: the pipeline requires an independent reviewer before facts are published. For uploads there is no teacher in the loop, so facts are accepted only when the model did not flag the observation as uncertain and judged it teaching content. Every description is labelled `reviewState: "automatic"` and the player says they were not checked by a teacher.
+  - `validate_observation` withholds uncertain or irrelevant facts. Uploaded descriptions carry automatic provenance.
   - Transcript-aware gaps: transcript segments within 3 s of an observation are passed to `classify_gap` as spoken evidence, and a visible fact that the transcript says verbatim (case and spacing ignored) is treated as already explained.
   - Verified silences: gaps of 1.5 s or more between transcript segments are passed to `schedule_description`, which then schedules a cue inside the gap (`verified_silence`) when it fits; otherwise the cue uses `pause_video` and the player pauses the lesson while it plays.
   - Each `(track_id, state_id)` is described once; `narration` tracks and `unclear`/`irrelevant` decisions produce no cue.

@@ -1,1 +1,1 @@
-"""Scoped learning activities over the reviewed source graph."""
+"""Scoped learning activities over the validated source graph."""

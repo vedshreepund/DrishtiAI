@@ -30,6 +30,6 @@ def require_secret(name: str, env: Mapping[str, str] | None = None) -> str:
     source = dict(read_env_file()) if env is None else {}
     source.update(os.environ if env is None else env)
     value = source.get(name, "").strip()
-    if not value:
+    if not value or value.lower() == "set-me":
         raise ConfigurationError(f"{name} is not set. Add it to the process environment or the ignored .env file.")
     return value

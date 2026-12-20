@@ -294,8 +294,7 @@ function VideoWorkspaceContent() {
 
       {video.status === "completed" && video.analysisProvider?.review === "automatic" && (
         <p className="text-xs text-muted-foreground" role="note">
-          Descriptions were generated automatically by {video.analysisProvider.model} and have not been checked by
-          a teacher. Timings are estimates.
+          Descriptions were generated automatically by {video.analysisProvider.model} and may contain errors. Timings are estimates.
         </p>
       )}
 

@@ -3,7 +3,7 @@
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
-    ANALYSIS_ROOT=/data/analysis REVIEW_ROOT=/data/review LESSON_DB=/data/lessons.sqlite
+    ANALYSIS_ROOT=/data/analysis LESSON_ROOT=/data/review LESSON_DB=/data/lessons.sqlite
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \

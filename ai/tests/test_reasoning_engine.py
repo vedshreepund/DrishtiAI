@@ -17,7 +17,7 @@ from pipeline.reasoning.memory import TurnStateStore
 
 
 def build_unseen_graph(store, context, *, mode="live", first_a=7, second_a=2, first_style="dashed", second_style="solid"):
-    """Synthetic reviewed source with coefficients and styles independent of the bundled worksheet."""
+    """Synthetic validated source with coefficients and styles independent of the bundled worksheet."""
     digest = stable_id(first_a, second_a, first_style, second_style, mode)
     spec = RevisionSpec(digest, "pdf", mode, "en", "pipeline-2", "synthetic", "synthetic", "none", "synthetic", page_count=1)
     build = store.begin_revision(context, "lesson", spec)
@@ -31,14 +31,14 @@ def build_unseen_graph(store, context, *, mode="live", first_a=7, second_a=2, fi
         edge = make_edge(scope, subject, predicate, object_node=target, literal=literal, polarity=True,
                          evidence=tuple(ClaimEvidence(item) for item in evidence_ids), extraction_version="synthetic")
         store.add_claim(context, build, edge)
-        store.review_claim(context, build, edge.id, "accepted", "synthetic-review")
+        store.set_claim_state(context, build, edge.id, "accepted", "synthetic-review")
     chunks = []
     for symbol, coefficient, style in (("f", first_a, first_style), ("g", second_a, second_style)):
         expression = f"{symbol}(x) = {coefficient}(x + 1)^2 + 4"
         for evidence_id, anchor, raw in (("formula_" + symbol, "text", expression), ("style_" + symbol, f"{symbol}_block", f"{symbol} is the {style} curve")):
             candidate = Evidence(evidence_id, PdfLocation(1, anchor), scope.revision, "synthetic", "1", "proposed", raw_text=raw)
             store.add_evidence(context, build, candidate)
-            store.review_evidence(context, build, evidence_id, "accepted", "synthetic-review")
+            store.set_evidence_state(context, build, evidence_id, "accepted", "synthetic-review")
         curve = store.add_node(context, build, mint_node(scope, "curve", f"{symbol}_block", {}, name=symbol, parent_id=figure.id,
                                                          item_id=f"{symbol}_block", visual_id=f"{symbol}_visual"))
         equation = store.add_node(context, build, mint_node(scope, "equation", "equation_" + symbol, {}, name=f"{symbol}(x)", parent_id=curve.id, item_id="text"))

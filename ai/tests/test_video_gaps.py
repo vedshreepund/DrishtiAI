@@ -1,6 +1,6 @@
-"""Provider-independent tests for estimated-gap narration (Gemini gap finder + human review + GapCue scheduling).
+"""Provider-independent tests for estimated-gap narration (Gemini gap finder + validation + GapCue scheduling).
 
-A fake Gemini client is used: these check parsing, window clipping, merging, review gating, scheduling margins,
+A fake Gemini client is used: these check parsing, window clipping, merging, evidence filtering, scheduling margins,
 manifest round trip and that existing behaviour is unchanged without a gap finder. They do NOT measure how
 accurate Gemini's pause timings are (see scripts/probe_pause.py and docs/evidence/probe_pause_*.json).
 """
@@ -21,7 +21,6 @@ from pipeline.graph.store import SQLiteGraphStore
 from pipeline.live.video import merge_window_gaps, schedule_gap
 from pipeline.live.video_graph import LiveVideoAnalyzer
 from pipeline.live.video_records import EstimatedGap, GapPolicy, VideoPolicy, VideoRef, Window
-from pipeline.review.queue import FileReviewQueue
 from tests.test_gemini_video import CONFIG, CTX, META, REQUEST, VID, FakeMetadata, FakeModels, drawing_video, offsets
 
 TREE = ("Animations insert 3 as left child of 4, 8 as left child of 11, 13 as right child of 11, "
@@ -85,20 +84,13 @@ class GapNarrationPublicationTests(unittest.TestCase):
         policy = VideoPolicy(window_ms=120_000, overlap_ms=5_000, max_windows=8, max_analysis_ms=720_000)
 
         def run():
-            queue = FileReviewQueue(tmp.name)
-            analyzer = LiveVideoAnalyzer(store, observer, model_version=observer.version, reviewer=queue,
-                                         review_version=queue.version, policy=policy,
+            analyzer = LiveVideoAnalyzer(store, observer, model_version=observer.version, policy=policy,
                                          gap_finder=finder, gap_version=finder.version)
             access = LiveGraphAccess(store)
             ai = Pipeline.live(CONFIG, CTX, LivePorts_(analyzer, access))
-            return ai.youtube("https://www.youtube.com/watch?v=" + VID, lesson_id="video"), queue
+            return ai.youtube("https://www.youtube.com/watch?v=" + VID, lesson_id="video")
 
-        lesson, queue = run()
-        self.assertEqual(lesson["gap_cues"], [])  # nothing narrated before review
-        gap_items = [i for i in queue.pending() if i["candidate"]["track_id"] == "gap_narration"]
-        self.assertEqual(len(gap_items), 2)  # the 00:45 gap and the 02:07 gap (duplicate merged)
-        queue.decide([i["key"] for i in queue.pending()], "approved", "tester")
-        lesson, _ = run()
+        lesson = run()
         cues = lesson["gap_cues"]
         self.assertEqual([(c["gap_start_ms"], c["play_at_ms"], c["pause_at_ms"]) for c in cues],
                          [(45_500, 46_500, 51_500), (127_000, 128_000, 150_800)])
@@ -108,16 +100,14 @@ class GapNarrationPublicationTests(unittest.TestCase):
         stored = store.snapshot(CTX, store.active_ref(CTX, "video")).manifest.lesson
         self.assertEqual(Lesson.from_record(json.loads(json.dumps(__import__("dataclasses").asdict(stored)))), stored)
 
-    def test_gap_finder_requires_review_and_version(self):
+    def test_gap_finder_requires_version(self):
         store = SQLiteGraphStore()
         self.addCleanup(store.close)
         finder = GeminiGapFinder("m", client=SimpleNamespace(models=FakeModels(gap_video)))
         observer = GeminiVideoObserver("m", FakeMetadata(), client=SimpleNamespace(models=FakeModels(drawing_video)))
         with self.assertRaises(ConfigurationError):
-            LiveVideoAnalyzer(store, observer, model_version="v", gap_finder=finder, gap_version=finder.version)
-        with self.assertRaises(ConfigurationError):
-            LiveVideoAnalyzer(store, observer, model_version="v", reviewer=FileReviewQueue(tempfile.mkdtemp()),
-                              review_version="r", gap_finder=finder)
+            LiveVideoAnalyzer(store, observer, model_version="v",
+                              gap_finder=finder)
 
 
 def LivePorts_(analyzer, access):

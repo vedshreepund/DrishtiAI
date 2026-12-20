@@ -325,7 +325,7 @@ class Visual:
 
     id: str
     kind: str
-    review_status: Literal["verified", "unclear"]
+    review_status: Literal["verified", "automatic", "unclear"]
     evidence_ids: tuple[str, ...]
     expression: str | None = None
     coefficients: QuadraticCoefficients | None = None
@@ -337,9 +337,9 @@ class Visual:
         require_text(self.id, "visual ID")
         require_text(self.kind, "visual kind")
         require_text_tuple(self.evidence_ids, "visual evidence_ids")
-        if self.review_status not in ("verified", "unclear"):
+        if self.review_status not in ("verified", "automatic", "unclear"):
             raise InputValidationError("Invalid visual review status.")
-        if self.review_status == "verified" and not self.evidence_ids:
+        if self.review_status != "unclear" and not self.evidence_ids:
             raise InputValidationError("Verified visuals require evidence references.")
         if self.expression is not None:
             require_text(self.expression, "expression")

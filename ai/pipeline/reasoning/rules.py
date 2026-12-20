@@ -1,4 +1,4 @@
-"""Exact decimal arithmetic over reviewed quadratic parameters and typed quantities."""
+"""Exact decimal arithmetic over validated quadratic parameters and typed quantities."""
 
 import re
 from dataclasses import dataclass
@@ -47,7 +47,7 @@ def decimal_text(value: Decimal) -> str:
 
 
 def parse_vertex_expression(expression: str) -> tuple[Decimal, Decimal, Decimal]:
-    """Parse only the reviewed single-variable vertex form a(x-h)^2+k; never execute text."""
+    """Parse only the validated single-variable vertex form a(x-h)^2+k; never execute text."""
     require_text(expression, "expression")
     if len(expression) > 200:
         raise InsufficientEvidenceError("Unsupported equation syntax.")
@@ -56,7 +56,7 @@ def parse_vertex_expression(expression: str) -> tuple[Decimal, Decimal, Decimal]
     pattern = rf"(?:[A-Za-z][A-Za-z0-9_]*\(x\)=|y=)?(?P<a>[+-]?(?:{_NUMBER})?)\*?\(x(?P<h>[+-]{_NUMBER})?\)\^2(?P<k>[+-]{_NUMBER})?"
     match = re.fullmatch(pattern, normalized)
     if match is None:
-        raise InsufficientEvidenceError("Only reviewed quadratic vertex form is supported.")
+        raise InsufficientEvidenceError("Only validated quadratic vertex form is supported.")
     coefficient = match.group("a")
     a = parse_decimal("1" if coefficient in ("", "+") else "-1" if coefficient == "-" else coefficient)
     h = -parse_decimal(match.group("h") or "0")
@@ -68,7 +68,7 @@ def parse_vertex_expression(expression: str) -> tuple[Decimal, Decimal, Decimal]
 
 @dataclass(frozen=True, slots=True)
 class Quadratic:
-    """Reviewed mathematical parameters, closed domain bounds, plot range and output unit."""
+    """Validated mathematical parameters, closed domain bounds, plot range and output unit."""
 
     a: Decimal
     h: Decimal
@@ -133,7 +133,7 @@ class Extremum:
 
 
 def evaluate_quadratic(coefficients: Quadratic, x: Decimal) -> Quantity:
-    """Evaluate a(x-h)^2+k exactly within the reviewed mathematical domain."""
+    """Evaluate a(x-h)^2+k exactly within the validated mathematical domain."""
     if not isinstance(coefficients, Quadratic):
         raise PlanValidationError("Expected checked quadratic parameters.")
     x = parse_decimal(x)
@@ -207,7 +207,7 @@ def evaluate_extremum(coefficients: Quadratic, kind: Literal["minimum", "maximum
         return Extremum(kind, (h,), value, (f"Vertex-form position x = {decimal_text(h)}", *value.derivation))
     unbounded_side = (kind == "maximum" and coefficients.a > 0) or (kind == "minimum" and coefficients.a < 0)
     if unbounded_side and (low is None or high is None):
-        return Extremum(kind, (), None, ("The quadratic is unbounded in the requested direction on the reviewed domain.",))
+        return Extremum(kind, (), None, ("The quadratic is unbounded in the requested direction on the validated domain.",))
     candidates = {position for position in (low, high) if position is not None}
     if contains_vertex:
         candidates.add(h)

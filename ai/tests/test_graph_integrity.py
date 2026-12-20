@@ -20,7 +20,7 @@ class GraphIntegrityTests(unittest.TestCase):
         self.node = self.store.add_node(self.ctx, self.build, mint_node(self.scope, "block", "b", {}, name="b", item_id="b"))
         self.ev = self.store.add_evidence(self.ctx, self.build, Evidence("e", PdfLocation(1, "b"), self.scope.revision,
                                          "native", "1", "proposed", raw_text="Value 3"))
-        self.store.review_evidence(self.ctx, self.build, "e", "accepted", "reviewer")
+        self.store.set_evidence_state(self.ctx, self.build, "e", "accepted", "validator")
         self.store.index_chunks(self.ctx, self.build, (SearchChunk("c", "Value 3", (), ("b",), (self.node.id,), ("e",)),))
 
     def test_scoped_candidate_snapshot_and_dangling_detection(self):
@@ -38,13 +38,13 @@ class GraphIntegrityTests(unittest.TestCase):
         edge = make_edge(self.scope, self.node, "VALUE", literal=3, polarity=True,
                          evidence=(ClaimEvidence("e"),), extraction_version="1")
         self.store.add_claim(self.ctx, self.build, edge)
-        self.store.review_claim(self.ctx, self.build, edge.id, "accepted", "reviewer")
+        self.store.set_claim_state(self.ctx, self.build, edge.id, "accepted", "validator")
         self.assertTrue(any("unit" in error for error in validate_graph(self.store.inspect_build(self.ctx, self.build)).errors))
         unit = self.store.add_node(self.ctx, self.build, mint_node(self.scope, "unit", "kg", {}, name="kg"))
         relation = make_edge(self.scope, self.node, "HAS_UNIT", object_node=unit, polarity=True,
                              evidence=(ClaimEvidence("e"),), extraction_version="1")
         self.store.add_claim(self.ctx, self.build, relation)
-        self.store.review_claim(self.ctx, self.build, relation.id, "accepted", "reviewer")
+        self.store.set_claim_state(self.ctx, self.build, relation.id, "accepted", "validator")
         self.assertTrue(validate_graph(self.store.inspect_build(self.ctx, self.build)).valid)
 
     def test_cycle_only_for_reading_order(self):
@@ -57,7 +57,7 @@ class GraphIntegrityTests(unittest.TestCase):
                 edge = make_edge(self.scope, subject, predicate, object_node=target, polarity=True,
                                  evidence=(ClaimEvidence("e"),), extraction_version="1")
                 self.store.add_claim(self.ctx, self.build, edge)
-                self.store.review_claim(self.ctx, self.build, edge.id, "accepted", "reviewer")
+                self.store.set_claim_state(self.ctx, self.build, edge.id, "accepted", "validator")
             report = validate_graph(self.store.inspect_build(self.ctx, self.build))
             self.assertEqual(report.valid, kind == "diagram_component")
 

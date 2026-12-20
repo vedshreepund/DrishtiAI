@@ -1,11 +1,11 @@
-"""REAL-INFERENCE Phase 6 end-to-end test: Gemini-interpreted questions at moments of human-reviewed videos.
+"""REAL-INFERENCE Phase 6 end-to-end test: Gemini-interpreted questions at moments of automatically validated videos.
 
-Skipped unless DRISHTIAI_LIVE=1. Needs review_data/ from scripts/live_video.py (graph with reviewed videos) and
+Skipped unless DRISHTIAI_LIVE=1. Needs review_data/ from scripts/live_video.py (graph with validated videos) and
 docs/evidence/phase6_<id>.json files naming them. Only intent calls are billed.
 
 Checks that need no answer key (structural, applied to every published moment):
   - the answer is grounded (status answered) and every citation ends at or before the moment;
-  - no answer line is a reviewed fact that first appears after the moment (no future leakage), and for
+  - no answer line is a validated fact that first appears after the moment (no future leakage), and for
     "what is shown" every answer line is a fact already shown or said by that moment;
   - "what changed" at a state that replaced an earlier state is answered from the past states only.
 Output: docs/evidence/phase6_live_questions.json (or DRISHTIAI_EVIDENCE_OUT).
@@ -66,7 +66,7 @@ class LiveVideoQuestionTests(unittest.TestCase):
                     cited = {e.id: e for e in snapshot.evidence}
                     late_citations = [c.evidence_id for c in answer.citations
                                       if c.evidence_id in cited and (cited[c.evidence_id].location.end_ms or 0) > moment.observed_ms]
-                    # Answers are built from whole reviewed facts, one per line. Compare whole lines: a substring check
+                    # Answers are built from whole validated facts, one per line. Compare whole lines: a substring check
                     # gave false positives in run 1 (a later fact "50" matched inside a present fact "500 DAYS AFTER").
                     present = {e.raw_text for e in accepted if e.location.time_ms <= moment.observed_ms}
                     future_only = {e.raw_text for e in accepted if e.location.time_ms > moment.observed_ms} - present
@@ -82,7 +82,7 @@ class LiveVideoQuestionTests(unittest.TestCase):
                                     "turn_ms": int((time.monotonic() - started) * 1000), "pass": ok})
                     if not ok:
                         failures.append(f"{video['video_id']}@{moment.observed_ms}: {question}")
-        self.assertTrue(records, "No reviewed video moments found; run scripts/live_video.py and review first.")
+        self.assertTrue(records, "No validated video moments found; run scripts/live_video.py first.")
         out = Path(_ENV.get("DRISHTIAI_EVIDENCE_OUT") or ROOT / "docs" / "evidence" / "phase6_live_questions.json")
         out.write_text(json.dumps({"intent_model": intent.model, "passed": len(records) - len(failures), "total": len(records),
                                    "cases": records}, indent=2, ensure_ascii=False), encoding="utf-8")

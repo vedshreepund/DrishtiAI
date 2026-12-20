@@ -36,7 +36,7 @@ def select_concept(snapshot: GraphSnapshot, focus: Focus, learner_choice: str | 
         else:
             anchors = anchor_candidates(snapshot, focus, learner_choice)
             if not anchors.candidates or anchors.ambiguous:
-                raise InsufficientEvidenceError("Choose one unambiguous reviewed source concept.")
+                raise InsufficientEvidenceError("Choose one unambiguous validated source concept.")
             node = nodes[anchors.candidates[0].node_id]
     else:
         anchors = anchor_candidates(snapshot, focus, "this one")
@@ -66,7 +66,7 @@ def select_concept(snapshot: GraphSnapshot, focus: Focus, learner_choice: str | 
 
 
 class LearningEngine:
-    """Coordinates local learning state with immutable, authorised reviewed source revisions."""
+    """Coordinates local learning state with immutable, authorised validated source revisions."""
 
     def __init__(self, store: GraphStore, config: PipelineConfig, *,
                  state: LearningState | None = None, semantic: SemanticScorer | None = None) -> None:
@@ -97,7 +97,7 @@ class LearningEngine:
             raise InputValidationError("Expected a typed learning concept.")
         snapshot = self._snapshot(concept.focus, context)
         if select_concept(snapshot, concept.focus, concept.node_id) != concept:
-            raise InputValidationError("Learning concept does not match its reviewed graph anchor.")
+            raise InputValidationError("Learning concept does not match its validated graph anchor.")
         return snapshot
 
     def create_practice(self, focus: Focus, context: RequestContext, *, learner_choice: str | None = None,
@@ -192,12 +192,12 @@ class LearningEngine:
         pdf, video = readings
         if pdf is None or video is None:
             return PairedComparison(pair, pdf, video, "insufficient",
-                                    "Both paired selections need independently reviewed support for this comparison.")
+                                    "Both paired selections need validated support for this comparison.")
         if x is not None:
             try:
                 comparison = compare_values(*quantities)
             except InsufficientEvidenceError:
-                return PairedComparison(pair, pdf, video, "insufficient", "The reviewed quantities have incompatible units.")
+                return PairedComparison(pair, pdf, video, "insufficient", "The validated quantities have incompatible units.")
             unit = "units" if comparison.unit == "unitless" else comparison.unit
             summary = ("The checked values are equal." if comparison.relation == "equal" else
                        f"The PDF value is {decimal_text(abs(comparison.difference))} {unit} {comparison.relation} than the video value.")
@@ -207,6 +207,6 @@ class LearningEngine:
         texts = {key(line): line for line in pdf.text.splitlines() if line.strip()}
         shared = tuple(dict.fromkeys(texts[key(line)] for line in video.text.splitlines()
                                      if line.strip() and key(line) in texts))
-        summary = ("Both selected sources contain the same reviewed statement." if shared else
-                   "The selected sources have different reviewed wording. No identical statement was established.")
+        summary = ("Both selected sources contain the same validated statement." if shared else
+                   "The selected sources have different validated wording. No identical statement was established.")
         return PairedComparison(pair, pdf, video, "answered", summary, shared)

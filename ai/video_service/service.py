@@ -73,8 +73,8 @@ class AnalysisService:
                                            max_calls=int(self.env.get("MAX_MODEL_CALLS_PER_VIDEO", "20")))
 
     def readiness(self) -> dict:
-        checks = {"ffprobe": bool(shutil.which("ffprobe")), "videoModel": bool(self.model),
-                  "geminiKey": bool(self.env.get("GEMINI_API_KEY")),
+        checks = {"ffprobe": bool(shutil.which("ffprobe")), "videoModel": self.model.lower() not in ("", "set-me"),
+                  "geminiKey": self.env.get("GEMINI_API_KEY", "").strip().lower() not in ("", "set-me"),
                   "internalKey": len(self.env.get("AI_SERVICE_API_KEY", "")) >= 16}
         try:
             self.storage

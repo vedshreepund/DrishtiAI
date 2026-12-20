@@ -125,7 +125,7 @@ export interface AudioDescriptionRecord {
   };
   /** pause_video: pause the lesson while this plays; verified_silence: fits a verified narration gap. */
   playbackPolicy?: "pause_video" | "verified_silence";
-  /** automatic: model output without human review; human: educator-approved; fixture: static test data. */
+  /** Provider provenance. The human value is reserved for historical video records. */
   reviewState?: "automatic" | "human" | "fixture";
   audioDurationMs?: number;
   audioObjectKey?: string;

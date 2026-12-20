@@ -27,7 +27,7 @@
 | AudioSpec | pcm_s16le, mono, 16 kHz, 100 ms frames (3,200 bytes) |
 | TurnMemory | session/lesson/revision, resolved entities/operation, last_x, expiration; verified successful semantics only |
 
-Validated immutable dataclasses are in `pipeline/contracts.py`. `record_dict` returns a JSON-ready dictionary, while `Lesson.to_dict()` emits schema `2.1`, mode `live`, and a source-specific payload. Typed nested objects are used when constructing records; the graph's location decoder validates mutually exclusive source locations. The live lesson manifest includes scope, source-specific locations and normalized coverage. Graph-level evidence existence and independent review checks are implemented in Phase 2; prepared runtime examples are unchanged. Live provider source analysis remains pending.
+Validated immutable dataclasses are in `pipeline/contracts.py`. `record_dict` returns a JSON-ready dictionary, while `Lesson.to_dict()` emits schema `2.1`, mode `live`, and a source-specific payload. Typed nested objects are used when constructing records; the graph's location decoder validates mutually exclusive source locations. The live lesson manifest includes scope, source-specific locations and normalized coverage. Graph-level evidence existence and automated validation checks are implemented in Phase 2; prepared runtime examples are unchanged. Live visuals use `review_status=automatic` or `unclear`. Historical and prepared records may contain `verified`. The persisted `review_state` records evidence eligibility. The graph’s legacy `reviewer` column holds validator versions on new writes.
 
 `PipelineConfig` validates positive limits, mode and model/analysis IDs. `SourceRequest` carries the configuration, caller identity and newly generated lesson ID. The live manifest must match owner, language, lesson ID, source and analysis version. Subsequent authorised reads require the lesson ID in the caller's `allowed_lesson_ids`. See the [function and contract catalogue](implementation/phase_01_core_architecture.md#e-inputoutput-contracts) for examples and current restrictions.
 
@@ -42,7 +42,7 @@ Validated immutable dataclasses are in `pipeline/contracts.py`. `record_dict` re
 | Evidence | Existing typed source location, pinned revision, method/model, original raw text or opaque `crop:<id>`, trusted review state |
 | GraphManifest / SearchChunk | Ordered typed items, coverage and warnings; intact source group text, heading path and scoped node/item/evidence IDs |
 | GraphSnapshot / ValidationReport | Consistent scoped records, spec, generation; errors block transactional publication and warnings remain explicit |
-| RetrievalConstraints / EvidenceBundle | Allowed predicates and default depth 2/40 nodes/80 claims/160 evidence/8 chunks; ranked anchors, chunks, reviewed support, rejected claim reasons and warnings |
+| RetrievalConstraints / EvidenceBundle | Allowed predicates and default depth 2/40 nodes/80 claims/160 evidence/8 chunks; ranked anchors, chunks, validated support, rejected claim reasons and warnings |
 | DeletionReceipt | Scoped ref, deleted flag, opaque crop refs for future external storage cleanup |
 
 `Pipeline.get_evidence(lesson_id, revision, evidence_ids)` returns an ordered tuple of typed Evidence for an explicitly configured live graph. `GraphRetriever.retrieve` returns the full scoped evidence bundle for Phase 3 reasoning. Prepared graph mode is accessible through the deterministic fixture and direct graph store, while `LiveGraphAccess` rejects prepared revisions. See [Phase 2 contract example](implementation/phase_02_knowledge_graph.md#e-inputoutput-contracts).
@@ -53,7 +53,7 @@ Validated immutable dataclasses are in `pipeline/contracts.py`. `record_dict` re
 |---|---|
 | IntentCandidate | operation, original entity mentions/spans, independently normalized exact x, requested unit, extremum/predicate/direction, missing slots; closed operation and field allowlist |
 | BoundIntent | pinned Focus, ordered scoped entity IDs, exact Decimal x, operation, binding claim IDs and unresolved slots; only fully bound meaning can compile |
-| QuadraticOperand | reviewed equation identity, exact a/h/k, output unit, optional mathematical-domain and plotted-range bounds, support IDs |
+| QuadraticOperand | validated equation identity, exact a/h/k, output unit, optional mathematical-domain and plotted-range bounds, support IDs |
 | PlanStep / Plan | allowlisted action, scoped entities, bounded Decimal literal and references to earlier steps; pinned graph and bound meaning |
 | CheckedPlan / AnswerDraft | validated operand support, deterministic result text/speech, calculation trace, claims and evidence IDs; independently revalidated and recomputed |
 | Answer | existing Phase 1 typed result; `answered` has accepted citations and uncertainty false; clarify/insufficient/cancelled/failed have uncertainty true |
@@ -83,9 +83,9 @@ Events include speech_started, partial_transcript, endpoint, final_transcript, a
 | SourceRequest | Explicit authorised lesson ID, context and live config for graph publication |
 | DocumentRef / PageMeta / Glyph / Span | Source bytes and digest, physical page, dimensions, rotation and measured glyph/text boxes, offsets, native/OCR provenance and review state |
 | Region / CropRef | Upright normalized page rectangle, ordered region type, bounded bitmap dimensions/stride and crop-to-page mapping |
-| EquationCandidate / TableCell / FigureCandidate | Raw and normalized restricted expression, checked geometry, table row/column/merged extents, units and labels, reviewed visual relationships |
+| EquationCandidate / TableCell / FigureCandidate | Raw and normalized restricted expression, checked geometry, table row/column/merged extents, units and labels, validated visual relationships |
 | VideoMetadata / VideoRef / Window | Canonical YouTube ID, permission and playback flags, duration, provider source version, clip capability and bounded non-empty interval |
-| WindowObservation / Observation / ReviewedFact | Relative or absolute integer interval, track/state, visible/spoken facts, uncertainty, timing basis estimate and separate review state |
+| WindowObservation / Observation / ValidatedFact | Relative or absolute integer interval, track/state, visible/spoken facts, uncertainty, timing basis estimate and separate review state |
 | GapDecision / SilenceInterval / DescriptionCue | Explicit missing-fact decision or skip reason, trusted silence bounds and scheduled text with duration and margins |
 | VideoMoment schedule | pause_video or on_demand at observation; verified_silence requires a later/equal start, positive estimated duration, a gap end with margin, and video-bound timing |
 | GraphManifest.lesson | Optional immutable typed Lesson persisted in the same graph revision; must match owner, lesson/revision, source type, physical bounds, coverage and navigation |
@@ -98,10 +98,10 @@ The public `Pipeline.pdf(source, lesson_id=...)` and `Pipeline.youtube(url, less
 |---|---|
 | SemanticScorer | Optional relevance scores for the bounded eligible SearchChunks, finite values in [0, 1] keyed by submitted IDs |
 | ConceptSelection | Pinned Focus, scoped node ID, label and kind |
-| PracticeItem | Opaque item/version, concept, public prompt and reviewed EvidenceLinks; private rubric resides in LearningState |
+| PracticeItem | Opaque item/version, concept, public prompt and validated EvidenceLinks; private rubric resides in LearningState |
 | AttemptResult | Attempt ID, item ID, version, correct/incorrect/clarify; clarification only for unresolved response |
 | LearningProgress | Concept-scoped graded and correct attempt counts and last graded status |
-| Feedback | Attempt, grounded correction, optional derivation, reviewed citations and revisit Focus, brief/guided style; clarification does not reveal rubric |
+| Feedback | Attempt, grounded correction, optional derivation, validated citations and revisit Focus, brief/guided style; clarification does not reveal rubric |
 | SourcePair | Explicit same-session pairing of distinct PDF and YouTube lesson selections |
 | PairedRetrieval / SourceReading / PairedComparison | Separate pinned source bundles and citations, status, literal shared facts or compatible checked numerical comparison |
 

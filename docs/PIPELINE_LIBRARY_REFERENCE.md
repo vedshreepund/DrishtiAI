@@ -31,7 +31,6 @@ from pipeline.adapters.whisper_asr import WhisperStreamingASR
 from pipeline.adapters.gemini_vision import GeminiPdfVision
 from pipeline.adapters.youtube_metadata import YouTubeDataMetadata
 from pipeline.adapters.gemini_video import GeminiVideoObserver
-from pipeline.review.queue import FileReviewQueue
 from pipeline.live.pdf import LivePdfAnalysis
 from pipeline.live.video_graph import LiveVideoAnalyzer
 from pipeline.reasoning.engine import ReasoningEngine
@@ -43,16 +42,14 @@ ctx = RequestContext(owner_scope="school-1", session_id="s-42",
 
 store = SQLiteGraphStore("review_data/graph.sqlite")   # one writer process at a time
 access = LiveGraphAccess(store)
-review = FileReviewQueue("review_data")                # human approvals live here
 
 vision = GeminiPdfVision(config.pdf_model, cache_dir="review_data/vision_cache")
-pdf = LivePdfAnalysis(store, ocr=vision, vision=vision, reviewer=review,
-                      provider_version=vision.version, review_version=review.version)
+pdf = LivePdfAnalysis(store, ocr=vision, vision=vision,
+                      provider_version=vision.version)
 
 observer = GeminiVideoObserver(config.video_model, YouTubeDataMetadata(),
                                cache_dir="review_data/vision_cache")
-video = LiveVideoAnalyzer(store, observer, model_version=observer.version,
-                          reviewer=review, review_version=review.version)
+video = LiveVideoAnalyzer(store, observer, model_version=observer.version)
 
 intent = GeminiIntentProvider.from_config(config)      # reads GEMINI_API_KEY and DRISHTIAI_INTENT_THINKING
 speech = WhisperStreamingASR.from_config(config)       # local faster-whisper; audio never leaves the machine
@@ -73,8 +70,8 @@ Constructor options worth knowing:
 | `GeminiPdfVision` | `(model, *, api_key=None, client=None, timeout_seconds=60, max_calls=200, cache_dir=None)` |
 | `GeminiVideoObserver` | `(model, metadata, *, api_key=None, client=None, fps=1.0, cache_dir=None, max_calls=40, timeout_seconds=300)` |
 | `YouTubeDataMetadata` | `(*, api_key=None, fetch=None, timeout_seconds=20)` |
-| `LivePdfAnalysis` | `(store, *, ocr=None, vision=None, reviewer=None, provider_version="none", review_version="none", retry_tag="")` |
-| `LiveVideoAnalyzer` | `(store, provider, *, model_version, reviewer=None, review_version="unreviewed", silence_verifier=None, timing_version="no-silence-verification", policy=VideoPolicy())` |
+| `LivePdfAnalysis` | `(store, *, ocr=None, vision=None, provider_version="none", retry_tag="")` |
+| `LiveVideoAnalyzer` | `(store, provider, *, model_version, silence_verifier=None, timing_version="no-silence-verification", policy=VideoPolicy())` |
 | `LearningEngine` / `LiveGraphAccess` | optional `semantic=` scorer (none configured) |
 
 `max_calls` caps spend per adapter instance. The default `VideoPolicy` analyses up to 6 one-minute windows (6 minutes); `scripts/live_video.py` uses 120 s windows, up to 8 windows / 12 minutes.
@@ -86,7 +83,7 @@ Constructor options worth knowing:
 | `ai.pdf(source, *, lesson_id)` | file path or `bytes`; authorised lesson id | lesson manifest `dict`: pages → blocks (ids, bbox, kind) |
 | `ai.youtube(url, *, lesson_id)` | public YouTube URL | lesson manifest `dict`: moments (`time_ms`), descriptions, schedule policy (`on_demand`) |
 
-Only reviewed facts are published. New model output waits in `review_data/pending/` until approved through the HTML page (`python -m pipeline.review html`) and `python -m pipeline.review import <decisions.json> --reviewer <name>`. Then call `ai.pdf` / `ai.youtube` again: cached results cost nothing. For a retry after a provider failure, rebuild `LivePdfAnalysis` with a new `retry_tag`.
+Only supported facts are eligible for answers. Typed extraction, consistency checks and graph validation run automatically.
 
 Current published revision: `ref = store.active_ref(ctx, lesson_id)`.
 
@@ -157,4 +154,4 @@ Blank and footnote-qualified table cells are refused as practice. Rubrics and pr
 
 ## 8. Errors
 
-Calls raise typed errors from `pipeline.errors` / `pipeline.reasoning.errors`, for example `ConfigurationError` (missing key or model), `InputValidationError` (bad focus or input), `AccessDeniedError` (lesson not in the `RequestContext`), `ProviderError` / `ProviderTimeoutError`, `FeatureUnavailableError` (port not configured), `InsufficientEvidenceError` (nothing reviewed supports it), `OutputValidationError` (model output rejected). Provider failures inside a question return `Answer(status="failed")` instead of raising.
+Calls raise typed errors from `pipeline.errors` / `pipeline.reasoning.errors`, for example `ConfigurationError` (missing key or model), `InputValidationError` (bad focus or input), `AccessDeniedError` (lesson not in the `RequestContext`), `ProviderError` / `ProviderTimeoutError`, `FeatureUnavailableError` (port not configured), `InsufficientEvidenceError` (nothing validated supports it), `OutputValidationError` (model output rejected). Provider failures inside a question return `Answer(status="failed")` instead of raising.

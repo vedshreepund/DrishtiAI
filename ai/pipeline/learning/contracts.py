@@ -37,7 +37,7 @@ class PracticeItem:
         for name in ("item_id", "version", "prompt"):
             require_text(getattr(self, name), name)
         if not isinstance(self.concept, ConceptSelection) or not self.citations or type(self.citations) is not tuple:
-            raise InputValidationError("Practice requires a concept and reviewed source references.")
+            raise InputValidationError("Practice requires a concept and validated source references.")
         if any(not isinstance(link, EvidenceLink) or link.source_revision != self.concept.focus.revision
                for link in self.citations):
             raise InputValidationError("Practice citations must refer to its pinned source.")
@@ -100,7 +100,7 @@ class Feedback:
         if self.result.status == "clarify" and (self.derivation or self.citations):
             raise InputValidationError("Unresolved answers cannot reveal practice verification.")
         if self.result.status != "clarify" and not self.citations:
-            raise InputValidationError("Graded feedback requires reviewed source references.")
+            raise InputValidationError("Graded feedback requires validated source references.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,9 +141,9 @@ class SourceReading:
     citations: tuple[EvidenceLink, ...]
 
     def __post_init__(self) -> None:
-        require_text(self.text, "reviewed reading")
+        require_text(self.text, "validated reading")
         if not isinstance(self.focus, Focus) or not self.citations or type(self.citations) is not tuple:
-            raise InputValidationError("Source reading requires reviewed evidence.")
+            raise InputValidationError("Source reading requires validated evidence.")
         if any(not isinstance(link, EvidenceLink) or link.source_revision != self.focus.revision
                or type(link.location) is not type(self.focus.location) for link in self.citations):
             raise InputValidationError("Source reading citations must match its pinned source.")
@@ -160,7 +160,7 @@ class PairedComparison:
 
     def __post_init__(self) -> None:
         require_text(self.summary, "paired comparison")
-        require_text_tuple(self.shared_facts, "shared reviewed facts")
+        require_text_tuple(self.shared_facts, "shared validated facts")
         if not isinstance(self.pair, SourcePair) or self.status not in ("answered", "insufficient"):
             raise InputValidationError("A comparison requires an explicit pair and status.")
         for reading, focus in ((self.pdf, self.pair.pdf), (self.video, self.pair.video)):

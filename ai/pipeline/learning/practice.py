@@ -36,7 +36,7 @@ def checked_answer(bound: BoundIntent, snapshot: GraphSnapshot, max_steps: int, 
 
 
 def choose_x(coefficients: Quadratic, seed: int, previous_x: float | None = None) -> Decimal:
-    """Choose a reproducible alternative value inside the reviewed domain and plotted bounds."""
+    """Choose a reproducible alternative value inside the validated domain and plotted bounds."""
     require_integer(seed, "practice seed")
     if seed > 2**31 - 1:
         raise InputValidationError("Practice seed exceeds the supported range.")
@@ -86,12 +86,12 @@ def _table_practice(concept: ConceptSelection, snapshot: GraphSnapshot,
     nodes = {node.id: node for node in support.graph.nodes}
     selected = [claims[claim_id] for claim_id in checked.statement.claim_ids]
     if any(edge.condition_ids or set(edge.qualifiers) - {"unitless"} for edge in selected):
-        raise InsufficientEvidenceError("A table practice cell requires unambiguous, unconditional reviewed values.")
+        raise InsufficientEvidenceError("A table practice cell requires unambiguous, unconditional validated values.")
     value = next(edge for edge in selected if edge.predicate == "VALUE" and edge.subject_id == concept.node_id)
     headers = {edge.predicate: nodes[edge.object_id].name for edge in selected
                if edge.predicate in ("HAS_ROW_HEADER", "HAS_COLUMN_HEADER") and edge.subject_id == concept.node_id}
     if len(headers) != 2 or any(normalize_label(label) == normalize_label(str(value.literal)) for label in headers.values()):
-        raise InsufficientEvidenceError("Choose a data cell with distinct reviewed row and column labels.")
+        raise InsufficientEvidenceError("Choose a data cell with distinct validated row and column labels.")
     # Name the row by its key ("Time 0 s"), as answers do; "Row 2" means nothing to a learner.
     from ..reasoning.grounding import _bare_header, _row_label
     ids = {edge.predicate: edge.object_id for edge in selected
@@ -120,14 +120,14 @@ def _recall_practice(concept: ConceptSelection, snapshot: GraphSnapshot, seed: i
         words = tuple(re.finditer(r"\b[A-Za-z][A-Za-z'-]{3,}\b", fact))
         for match in words:
             word = match.group()
-            if (word.casefold() not in {"complete", "reviewed", "source", "statement", "with", "word", "this", "that"}
+            if (word.casefold() not in {"complete", "validated", "source", "statement", "with", "word", "this", "that"}
                     and len(re.findall(r"\b" + re.escape(word) + r"\b", fact, re.IGNORECASE)) == 1):
                 choices.append((fact, match.start(), match.end(), word))
     if not choices:
-        raise InsufficientEvidenceError("The selected evidence has no suitable reviewed recall statement.")
+        raise InsufficientEvidenceError("The selected evidence has no suitable validated recall statement.")
     fact, start, end, word = choices[seed % len(choices)]
     missing = fact[:start] + "____" + fact[end:]
-    prompt = f"Complete the reviewed source statement with one word: {missing}"
+    prompt = f"Complete the validated source statement with one word: {missing}"
     return _Rubric(_make_item(concept, prompt, answer), "text", word, None, Decimal(0), (), fact)
 
 

@@ -46,11 +46,20 @@ def metadata_from_item(video_id: str, item: dict | None) -> VideoMetadata:
     )
 
 
+class YouTubeConfigurationError(ConfigurationError):
+    """No YouTube credential was provided."""
+
+
+class YouTubeAccessError(ProviderError):
+    """YouTube metadata access is unavailable or unconfigured."""
+
+
 class YouTubeDataMetadata:
     """Resolve public video metadata. Inject `fetch` in tests; the default performs one HTTPS GET."""
 
     def __init__(self, *, api_key: str | None = None, fetch=None, timeout_seconds: int = 20) -> None:
-        self._key = api_key if fetch is not None else (api_key or require_secret("YOUTUBE_API_KEY"))
+        self._key = api_key
+        self._needs_key = fetch is None
         self._fetch = fetch or self._http_get
         self.timeout_seconds = timeout_seconds
 
@@ -60,13 +69,17 @@ class YouTubeDataMetadata:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code in (400, 403):
-                raise ProviderError(f"YouTube Data API refused the request ({exc.code}); check YOUTUBE_API_KEY.") from exc
+                raise YouTubeAccessError("YouTube Data API refused access.") from None
             raise ProviderError(f"YouTube Data API error {exc.code}.") from exc
 
     def resolve(self, video_id: str) -> VideoMetadata:
         if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id or ""):
             raise ConfigurationError("Expected a canonical YouTube ID.")
-        query = urllib.parse.urlencode({"id": video_id, "part": "contentDetails,status", "key": self._key or ""})
+        try:
+            key = self._key or (require_secret("YOUTUBE_API_KEY") if self._needs_key else "")
+        except ConfigurationError:
+            raise YouTubeConfigurationError("YOUTUBE_API_KEY is missing.") from None
+        query = urllib.parse.urlencode({"id": video_id, "part": "contentDetails,status", "key": key})
         payload = self._fetch(f"{_ENDPOINT}?{query}")
         items = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(items, list):

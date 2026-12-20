@@ -8,8 +8,8 @@ from ..contracts import VideoLocation, require_integer
 from ..errors import AccessDeniedError, FeatureUnavailableError, InputValidationError, OutputValidationError
 from ..graph.schema import normalize_label
 from ..ports import SourceRequest
-from .video_records import (EstimatedGap, GapPolicy, DescriptionCue, GapDecision, Observation, ReviewedFact, SilenceInterval,
-                            VideoMetadata, VideoObservationPort, VideoPolicy, VideoRef, VideoReviewPort,
+from .video_records import (EstimatedGap, GapPolicy, DescriptionCue, GapDecision, Observation, ValidatedFact, SilenceInterval,
+                            VideoMetadata, VideoObservationPort, VideoPolicy, VideoRef,
                             Window, WindowObservation)
 
 
@@ -95,42 +95,37 @@ def align_observations(windows: tuple[tuple[Window, tuple[WindowObservation, ...
                         key=lambda value: (value.location.time_ms, value.location.end_ms, value.track_id, value.state_id)))
 
 
-def review_observation(ref: VideoRef, observation: Observation, request: SourceRequest,
-                       reviewer: VideoReviewPort | None) -> tuple[ReviewedFact, ...]:
-    """Keep proposals separate from independently reviewed evidence, defaulting to proposed."""
+def validate_observation(observation: Observation) -> tuple[ValidatedFact, ...]:
     facts = []
     for modality, proposals in (("visible", observation.visible), ("spoken", observation.spoken)):
         for text in proposals:
-            state = "proposed" if reviewer is None else reviewer.review_fact(ref, observation, modality, text, request)
-            # "proposed" from a reviewer means "not decided yet" (e.g. a human review queue); it is never published.
-            if reviewer is not None and state not in ("proposed", "accepted", "disputed", "rejected"):
-                raise OutputValidationError("Independent video reviewer supplied an invalid decision.")
-            facts.append(ReviewedFact(text, modality, state))
+            state = "disputed" if observation.uncertain or observation.relevance != "relevant" else "accepted"
+            facts.append(ValidatedFact(text, modality, state))
     return tuple(facts)
 
 
-def classify_gap(observation: Observation, facts: tuple[ReviewedFact, ...],
-                 speech_context: tuple[ReviewedFact, ...] = ()) -> GapDecision:
-    """Identify exact reviewed visible facts absent from reviewed speech; keep uncertainty explicit."""
+def classify_gap(observation: Observation, facts: tuple[ValidatedFact, ...],
+                 speech_context: tuple[ValidatedFact, ...] = ()) -> GapDecision:
+    """Identify exact validated visible facts absent from validated speech; keep uncertainty explicit."""
     visible = tuple(fact.text for fact in facts if fact.modality == "visible" and fact.review_state == "accepted")
     if observation.uncertain or observation.relevance == "unclear" or any(
             fact.modality == "visible" and fact.review_state != "accepted" for fact in facts):
-        return GapDecision("unclear", "Visible evidence is incomplete, uncertain or unreviewed.")
+        return GapDecision("unclear", "Visible evidence is incomplete, uncertain or unsupported.")
     if not visible:
-        return GapDecision("irrelevant", "No reviewed visual content requires narration.")
+        return GapDecision("irrelevant", "No validated visual content requires narration.")
     if observation.relevance == "irrelevant":
-        return GapDecision("unclear", "Visual relevance requires independent review.")
+        return GapDecision("unclear", "Visual relevance is uncertain.")
     if any(fact.modality == "spoken" and fact.review_state in ("proposed", "disputed")
            for fact in (*facts, *speech_context)):
-        return GapDecision("unclear", "Spoken coverage is awaiting independent review.")
+        return GapDecision("unclear", "Spoken coverage is uncertain.")
     spoken = {normalize_label(fact.text) for fact in (*facts, *speech_context)
               if fact.modality == "spoken" and fact.review_state == "accepted"}
     missing = tuple(text for text in visible if normalize_label(text) not in spoken)
     if not missing:
-        return GapDecision("already_explained", "Reviewed speech already expresses the reviewed visible facts.")
+        return GapDecision("already_explained", "Validated speech already expresses the validated visible facts.")
     if len(missing) < len(visible):
-        return GapDecision("partial", "Reviewed speech covers only some visible facts.", missing)
-    return GapDecision("essential", "Reviewed visible facts are absent from the reviewed speech.", missing)
+        return GapDecision("partial", "Validated speech covers only some visible facts.", missing)
+    return GapDecision("essential", "Validated visible facts are absent from the validated speech.", missing)
 
 
 def schedule_gap(gap: EstimatedGap, text: str, policy: GapPolicy) -> tuple[int, int, int, bool] | None:

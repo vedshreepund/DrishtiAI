@@ -11,7 +11,6 @@ Date 2026-12-20. Branch `pipeline`, all work is in local commits ahead of `origi
 | PDF → reviewed graph (text, equations, curves, tables with units/blanks/footnotes, flowcharts) | LIVE_VERIFIED (typeset PDFs) | Phase 5R |
 | YouTube URL → reviewed temporal graph, answers never use future facts | LIVE_VERIFIED (pipeline); fact accuracy unmeasured | Phase 6R |
 | Practice questions and grading from reviewed sources | LIVE_VERIFIED (PDF) | Phase 7R |
-| Human review of every model-extracted fact | LIVE_VERIFIED | review CLI and HTML page |
 
 Measured accuracy and limits: see the [Phase 8 evaluation](phase_08_evaluation.md).
 
@@ -43,26 +42,22 @@ Offline development (no keys, no network): Python 3.12, `pip install -r requirem
 
 ## 4. Operating the pipeline (PowerShell, from the repo folder)
 
-Analyse PDFs and open the review page:
+Analyse PDFs:
 ```
-docker run --rm --env-file .env -e DRISHTIAI_PDF_MODEL=gemini-3.8-flash -v "${PWD}\test_pdfs:/app/test_pdfs:ro" -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_pdf.py analyze && python -m pipeline.review html --only pdf"
+docker run --rm --env-file .env -e DRISHTIAI_PDF_MODEL=gemini-3.8-flash -v "${PWD}\test_pdfs:/app/test_pdfs:ro" -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_pdf.py analyze"
 ```
 Analyse YouTube videos:
 ```
-docker run --rm --env-file .env -e DRISHTIAI_VIDEO_MODEL=gemini-3.8-flash -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_video.py analyze <url> [<url> ...] && python -m pipeline.review html --only video"
+docker run --rm --env-file .env -e DRISHTIAI_VIDEO_MODEL=gemini-3.8-flash -v "${PWD}\review_data:/app/review_data" -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live sh -c "python scripts/live_video.py analyze <url> [<url> ...]"
 ```
-Import review decisions exported from the review page:
-```
-docker run --rm -v "${PWD}\review_data:/app/review_data" -v "$HOME\Downloads:/dl:ro" drishti-live python -m pipeline.review import /dl/review_decisions.json --reviewer <name>
-```
-Re-run analysis after review: cached crops/windows cost nothing; only approved facts are published.
+Analysis reuses cached crops and windows.
 
 ## 5. Tests
 
 | Suite | Command | Cost |
 |---|---|---|
 | Offline unit/contract tests | `python -m unittest discover -s tests` | free |
-| Reviewed-graph regression and learning | `DRISHTIAI_REVIEWED=1 python -m unittest tests_live.test_reviewed_graph_regression tests_live.test_reviewed_learning` | free (fails on cache miss instead of calling a model) |
+| Reviewed-graph regression and learning | `DRISHTIAI_CACHE_TESTS=1 python -m unittest tests_live.test_reviewed_graph_regression tests_live.test_reviewed_learning` | free (fails on cache miss instead of calling a model) |
 | Live intent | `docker run --rm --env-file .env -e DRISHTIAI_LIVE=1 -v "${PWD}\docs\evidence:/app/docs/evidence" drishti-live python -m unittest tests_live.test_live_intent -v` | ~$0.01 |
 | Live voice | add `-e DRISHTIAI_SPEECH_MODEL=small -v drishti-models:/root/.cache/huggingface -v "${PWD}\test_audio:/app/test_audio:ro"`, run `tests_live.test_live_voice` | ~$0.01 |
 | Live PDF questions | mount `test_pdfs` and `review_data`, run `tests_live.test_live_pdf_questions` | ~$0.01 |
@@ -91,8 +86,8 @@ Owner-approved: `test_audio/` (14 recordings + transcripts), `test_pdfs/` (3 PDF
 | R0 gap analysis, credentials, Docker | phase_R0 report, `Dockerfile.live`, `.env.example` |
 | 3R intent | `GeminiIntentProvider`, deictic fix |
 | 4R voice | `WhisperStreamingASR`, spoken-number parsing, PyAV pin |
-| 5R PDF | `GeminiPdfVision`, review queue + page, cache, table/figure/footnote handling, plain-number decision |
-| 6R YouTube | `YouTubeDataMetadata`, `GeminiVideoObserver`, video review cards, leak checks — dfa1699 … b53968a |
+| 5R PDF | `GeminiPdfVision`, cache, table/figure/footnote handling, plain-number decision |
+| 6R YouTube | `YouTubeDataMetadata`, `GeminiVideoObserver`, leak checks — dfa1699 … b53968a |
 | 3/4 leftovers | cdf6518, 707ef52, 54f24fc, 8c05432 |
 | 7R learning | 715f624 |
 | 8, 9 docs | this commit |

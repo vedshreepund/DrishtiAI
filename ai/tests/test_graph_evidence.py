@@ -19,15 +19,15 @@ class EvidenceStoreTests(unittest.TestCase):
 
     def test_separate_review_and_idempotent_retry(self):
         self.assertEqual(self.store.add_evidence(self.ctx, self.build, self.evidence), self.evidence)
-        accepted = self.store.review_evidence(self.ctx, self.build, "e", "accepted", "trusted-reviewer")
+        accepted = self.store.set_evidence_state(self.ctx, self.build, "e", "accepted", "trusted-reviewer")
         self.assertEqual(accepted.review_state, "accepted")
         self.assertEqual(self.store.add_evidence(self.ctx, self.build, self.evidence), accepted)
         with self.assertRaises(GraphConflictError):
             self.store.add_evidence(self.ctx, self.build, replace(self.evidence, raw_text="changed"))
         with self.assertRaises(GraphNotFoundError):
-            self.store.review_evidence(self.ctx, self.build, "missing", "accepted", "trusted-reviewer")
+            self.store.set_evidence_state(self.ctx, self.build, "missing", "accepted", "trusted-reviewer")
         with self.assertRaises(InputValidationError):
-            self.store.review_evidence(self.ctx, self.build, "e", "proposed", "trusted-reviewer")
+            self.store.set_evidence_state(self.ctx, self.build, "e", "proposed", "trusted-reviewer")
 
     def test_reject_untrusted_review_wrong_scope_and_bounds(self):
         for evidence in (replace(self.evidence, review_state="accepted"),

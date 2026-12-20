@@ -133,15 +133,15 @@ class Observation:
 
 
 @dataclass(frozen=True, slots=True)
-class ReviewedFact:
+class ValidatedFact:
     text: str
     modality: Literal["visible", "spoken"]
     review_state: Literal["proposed", "accepted", "disputed", "rejected"]
 
     def __post_init__(self) -> None:
-        require_text(self.text, "reviewed fact text")
+        require_text(self.text, "validated fact text")
         if self.modality not in ("visible", "spoken") or self.review_state not in ("proposed", "accepted", "disputed", "rejected"):
-            raise InputValidationError("Invalid reviewed fact modality or state.")
+            raise InputValidationError("Invalid validated fact modality or state.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +156,7 @@ class GapDecision:
         require_text(self.reason, "gap reason")
         require_text_tuple(self.missing, "missing facts")
         if bool(self.missing) != (self.kind in ("partial", "essential")):
-            raise InputValidationError("Narration gaps require reviewed missing facts.")
+            raise InputValidationError("Narration gaps require validated missing facts.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,13 +230,6 @@ class VideoObservationPort(Protocol):
     def resolve_video(self, video_id: str, request: SourceRequest) -> VideoMetadata: ...
 
     def observe_window(self, ref: VideoRef, window: Window, request: SourceRequest) -> tuple[WindowObservation, ...]: ...
-
-
-class VideoReviewPort(Protocol):
-    """Independent reviewer; the proposal adapter has no authority to approve its facts."""
-
-    def review_fact(self, ref: VideoRef, observation: Observation, modality: str, text: str,
-                    request: SourceRequest) -> Literal["accepted", "disputed", "rejected"]: ...
 
 
 class EstimatedGapPort(Protocol):

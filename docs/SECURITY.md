@@ -4,7 +4,7 @@
 
 - Production uses Amazon Cognito; the backend verifies RS256 JWTs (issuer, audience, JWKS). Mock auth is refused when `NODE_ENV=production`.
 - Every route takes the user from the verified token; browser-supplied user IDs are ignored. Ownership checks cover videos, jobs, descriptions, transcripts and tutor conversations (E2E: a second user gets 403 on each).
-- The AI service's lesson routes check the bearer token against the backend (`PROFILE_URL`); educators/admins can review all lesson submissions (single trusted cohort, see LESSON_DEPLOYMENT.md).
+- The AI service's lesson routes check the bearer token against the backend (`PROFILE_URL`); all roles are restricted to their own lesson records.
 - Service-to-service: worker -> backend `X-Internal-API-Key`; backend -> AI service `X-API-Key`. Both generated (48 characters) in Secrets Manager, compared in constant time. In production the backend refuses to start without them (≥ 32 characters); the AI service refuses internal requests without its key.
 
 ## Network (Profile A)
@@ -33,7 +33,7 @@
 - S3 bucket: block all public access, SSE-S3, TLS enforced, short-lived presigned URLs (5 min upload, 15 min download).
 - Deleting a video removes the original, derived media, raw Transcribe output, descriptions, jobs and the video's tutor conversations.
 - Lifecycle: raw Transcribe output 30 days, incomplete multipart uploads 2 days.
-- AI service: temp files deleted after each job; the Gemini Files API copy deleted after analysis; cached results expire after `ANALYSIS_CACHE_DAYS` (7). Lesson PDFs and review data stay on the host's `/data` until removed (lesson service design).
+- AI service: temp files deleted after each job; the Gemini Files API copy deleted after analysis; cached results expire after `ANALYSIS_CACHE_DAYS` (7). Lesson PDFs and graphs and provider caches stay on the host's `/data` until removed (lesson service design).
 - Third party: uploaded videos and tutor context are processed by Google's Gemini API. Use a paid-tier key (free-tier data may be used to improve Google products, per the pipeline's notes).
 - Logs: the backend logger redacts passwords, tokens and keys; the AI service logs codes and job IDs, not content.
 

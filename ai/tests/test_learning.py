@@ -24,8 +24,8 @@ from pipeline.reasoning.errors import InsufficientEvidenceError
 from pipeline.reasoning.intent import RuleIntentProvider
 from pipeline.voice.asr import assemble_final
 from pipeline.voice.contracts import TranscriptAlternative, TranscriptSegment, UncertainSpan
-from test_live_pdf import FixtureReviewer, SAMPLE, image_pdf
-from test_live_video_units import Provider, Reviewer, URL
+from test_live_pdf import SAMPLE, image_pdf
+from test_live_video_units import Provider, URL
 from test_reasoning_engine import build_unseen_graph
 
 
@@ -167,7 +167,7 @@ class LearningPracticeTests(unittest.TestCase):
                                 raw_text=f"v(x) = 3(x + 1)^2 + 4; unit {unit}",
                                 timing_basis="estimate", modality="visible")
             self.store.add_evidence(ctx, build, evidence)
-            self.store.review_evidence(ctx, build, evidence.id, "accepted", "test-review")
+            self.store.set_evidence_state(ctx, build, evidence.id, "accepted", "test-review")
             curve = self.store.add_node(ctx, build, mint_node(scope, "curve", "curve", {}, name="v", item_id="m"))
             equation = self.store.add_node(ctx, build, mint_node(scope, "equation", "equation", {}, name="v(x)", parent_id=curve.id))
             quantity_unit = self.store.add_node(ctx, build, mint_node(scope, "unit", "unit", {}, name=unit, parent_id=curve.id))
@@ -175,7 +175,7 @@ class LearningPracticeTests(unittest.TestCase):
                 edge = make_edge(scope, subject, predicate, object_node=target, literal=literal, polarity=True,
                                  evidence=(ClaimEvidence(evidence.id),), extraction_version="test")
                 self.store.add_claim(ctx, build, edge)
-                self.store.review_claim(ctx, build, edge.id, "accepted", "test-review")
+                self.store.set_claim_state(ctx, build, edge.id, "accepted", "test-review")
             claim(curve, "DEFINED_BY", equation)
             claim(curve, "HAS_UNIT", quantity_unit)
             claim(equation, "EXPRESSION", literal="v(x) = 3(x + 1)^2 + 4")
@@ -208,8 +208,7 @@ class LearningSourceTests(unittest.TestCase):
         self.provider = Provider()
         self.provider.proposals = (WindowObservation(100, 500, "board", "equation", ("f(x) = (x - 2)^2 - 3",)),
                                    WindowObservation(600, 900, "board", "change", ("The red arrow points right",)))
-        video = LiveVideoAnalyzer(self.store, self.provider, model_version="controlled", reviewer=Reviewer(),
-                                  review_version="independent")
+        video = LiveVideoAnalyzer(self.store, self.provider, model_version="controlled")
         reasoner = ReasoningEngine(self.store, RuleIntentProvider(), self.config)
         self.ai = Pipeline.live(self.config, self.ctx, LivePorts(LivePdfAnalysis(self.store), video,
                                 retrieval=self.access, evidence=self.access, reasoning=reasoner, learning=self.learning))
@@ -268,8 +267,8 @@ class LearningSourceTests(unittest.TestCase):
             TableCell(0, 0, (0., 0., 1., .3), "Mass kg", column_span=2, unit="kg", column_header=True),
             TableCell(1, 0, (0., .3, .5, 1.), "0"),
             TableCell(1, 1, (.5, .3, 1., 1.), "")))
-        pdf = LivePdfAnalysis(self.store, vision=vision, reviewer=FixtureReviewer(),
-                             provider_version="table-test", review_version="review-test")
+        pdf = LivePdfAnalysis(self.store, vision=vision,
+                             provider_version="table-test")
         ai = Pipeline.live(self.config, self.ctx, LivePorts(pdf, Mock(), evidence=self.access, learning=self.learning))
         lesson = ai.pdf(image_pdf(), lesson_id="pdf")
         snapshot = self.store.snapshot(self.ctx, self.store.active_ref(self.ctx, "pdf"))

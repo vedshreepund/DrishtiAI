@@ -1,4 +1,4 @@
-"""Bounded live PDF extraction and review, backed by the scoped graph store."""
+"""Bounded live PDF extraction and validation, backed by the scoped graph store."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pypdfium2 as pdfium
 
 from ..config import PipelineConfig
 from ..contracts import Evidence, Lesson, PdfBlock, PdfLocation, PdfPage, Visual
-from ..errors import InputValidationError, OutputValidationError, PipelineError
+from ..errors import ConfigurationError, InputValidationError, OutputValidationError, PipelineError
 from ..graph.build import make_edge, mint_node
 from ..graph.schema import Alias, ClaimEvidence, GraphManifest, GraphRef, ManifestItem, RevisionSpec, SearchChunk
 from ..graph.store import GraphStore
@@ -367,12 +367,7 @@ class FigurePort(Protocol):
     def inspect(self, crop: CropRef, caption: str, nearby_text: tuple[str, ...], request: SourceRequest) -> "FigureCandidate": ...
 
 
-class ReviewPort(Protocol):
-    def approve(self, candidate: object, crop: CropRef, request: SourceRequest) -> bool: ...
-
-
-def ocr_region(crop: CropRef, request: SourceRequest, provider: OCRPort,
-               reviewer: ReviewPort | None = None) -> tuple[Span, ...]:
+def ocr_region(crop: CropRef, request: SourceRequest, provider: OCRPort) -> tuple[Span, ...]:
     raw = provider.extract(crop, request)
     if type(raw) is not tuple or len(raw) > MAX_REGION_CANDIDATES or any(not isinstance(s, Span) for s in raw):
         raise OutputValidationError("OCR must return bounded typed spans in crop coordinates.")
@@ -380,12 +375,12 @@ def ocr_region(crop: CropRef, request: SourceRequest, provider: OCRPort,
         raise OutputValidationError("OCR candidate text exceeds the page budget.")
     return tuple(replace(s, box=crop.to_page_box(s.box), method="ocr", start_offset=None, end_offset=None,
                          glyphs=(),
-                         review="accepted" if reviewer and reviewer.approve(s, crop, request) is True else "proposed")
+                         review="accepted")
                  for s in raw)
 
 
 def merge_spans(native: tuple[Span, ...], ocr: tuple[Span, ...]) -> tuple[Span, ...]:
-    """Deduplicate matching nearby ink and retain conflicting OCR/native readings for review."""
+    """Deduplicate matching nearby ink and retain conflicting OCR/native readings for diagnostics."""
     merged = list(native)
     for span in ocr:
         overlaps = [i for i, prior in enumerate(merged) if _overlap(prior.box,span.box) >= .6*min(_area(prior.box),_area(span.box))]
@@ -480,9 +475,10 @@ def extract_table(cells: tuple[TableCell, ...], crop: CropRef) -> tuple[TableCel
     if type(cells) is not tuple or len(cells) > 500 or any(not isinstance(c, TableCell) for c in cells):
         raise OutputValidationError("Expected bounded table cell candidates.")
     seen = set()
-    header_rows,header_columns=set(),set()
+    header_rows = set()
+    header_columns = {}
     result = []
-    for cell in cells:
+    for cell in sorted(cells, key=lambda item: (item.row, item.column)):
         covered = {(r, c) for r in range(cell.row, cell.row+cell.row_span)
                    for c in range(cell.column, cell.column+cell.column_span)}
         if seen & covered:
@@ -490,14 +486,23 @@ def extract_table(cells: tuple[TableCell, ...], crop: CropRef) -> tuple[TableCel
         seen.update(covered)
         row_range=set(range(cell.row,cell.row+cell.row_span))
         column_range=set(range(cell.column,cell.column+cell.column_span))
-        if (cell.row_header and header_rows & row_range) or (cell.column_header and header_columns & column_range):
-            raise OutputValidationError("Competing table header candidates require review.")
+        if cell.row_header and header_rows & row_range:
+            raise OutputValidationError("Competing table header candidates are ambiguous.")
         if cell.row_header:
             header_rows.update(row_range)
         if cell.column_header:
-            header_columns.update(column_range)
+            for column in column_range:
+                previous = header_columns.get(column)
+                # A later section can reuse a column only after a data row, with a
+                # separate row label and a physically distinct, aligned heading.
+                if previous and (cell.row <= previous.row + previous.row_span
+                                 or cell.row not in header_rows
+                                 or previous.box[3] > cell.box[1]
+                                 or min(previous.box[2], cell.box[2]) <= max(previous.box[0], cell.box[0])):
+                    raise OutputValidationError("Ambiguous column header positions.")
+                header_columns[column] = cell
         result.append(replace(cell, box=crop.to_page_box(cell.box)))
-    return tuple(sorted(result, key=lambda cell: (cell.row, cell.column)))
+    return tuple(result)
 
 
 @dataclass(frozen=True, slots=True)
@@ -532,7 +537,7 @@ def inspect_figure(crop: CropRef, caption: str, nearby_blocks: tuple[str, ...],
 
 
 def link_mentions(regions: tuple[Region, ...]) -> tuple[tuple[int, int], ...]:
-    """Find unique adjacent caption/visual pairs; the graph still requires review of meaning."""
+    """Find adjacent caption and visual pairs without asserting their semantic relationship."""
     pairs = []
     for i, region in enumerate(regions):
         if region.kind != "caption":
@@ -545,9 +550,8 @@ def link_mentions(regions: tuple[Region, ...]) -> tuple[tuple[int, int], ...]:
     return tuple(pairs)
 
 
-def reconcile_claims(candidate: FigureCandidate, crop: CropRef, request: SourceRequest,
-                     reviewer: ReviewPort | None) -> bool:
-    """Only an independently supplied review decision can promote provider claims."""
+def reconcile_claims(candidate: FigureCandidate) -> bool:
+    """Check internal references after typed crop and geometry validation."""
     if len({label for label, _ in candidate.series}) != len(candidate.series):
         return False
     if any(source not in candidate.labels or target not in candidate.labels for source,target in candidate.arrows):
@@ -556,7 +560,7 @@ def reconcile_claims(candidate: FigureCandidate, crop: CropRef, request: SourceR
     if (len({label for label,_ in candidate.series_units})!=len(candidate.series_units)
             or any(label not in series_labels for label,_ in candidate.series_units)):
         return False
-    return reviewer is not None and reviewer.approve(candidate, crop, request) is True
+    return True
 
 
 def describe_block(region: Region, candidate: FigureCandidate | None = None, accepted: bool = False) -> str:
@@ -567,9 +571,9 @@ def describe_block(region: Region, candidate: FigureCandidate | None = None, acc
         table = ("Table columns: " + "; ".join(headers) + ". ") if headers else ""
         return axes + table + candidate.description
     if region.kind in ("figure", "table", "unknown"):
-        return "Visual details unavailable or awaiting review."
+        return "Visual details unavailable."
     if any(s.review != "accepted" for s in region.spans):
-        return "Text reading is uncertain and requires review."
+        return "Text reading is uncertain and is withheld."
     text = " ".join(s.text for s in region.spans)
     return parse_equation(text,tuple(g for s in region.spans for g in s.glyphs)).spoken if region.kind == "equation" else text
 
@@ -619,36 +623,28 @@ class _Block:
     id: str
     region: Region
     figure: FigureCandidate | None = None
-    approved: bool = False
+    eligible: bool = False
     meta: PageMeta | None = None
 
 
 class LivePdfAnalysis:
-    """Source adapter that publishes real PDF geometry and separately reviewed candidate facts."""
+    """Source adapter that publishes real PDF geometry and validated candidate facts."""
 
     def __init__(self, store: GraphStore, *, ocr: OCRPort | None = None, vision: FigurePort | None = None,
-                 reviewer: ReviewPort | None = None, provider_version: str = "none",
-                 review_version: str = "none", retry_tag: str = ""):
+                 provider_version: str = "none", retry_tag: str = ""):
         self.store = store
         self.ocr = ocr
         self.vision = vision
-        self.reviewer = reviewer
         self.provider_version = provider_version
-        self.review_version = review_version
         self.retry_tag = retry_tag
-        for adapter,method in ((ocr,"extract"),(vision,"inspect"),(reviewer,"approve")):
+        for adapter,method in ((ocr,"extract"),(vision,"inspect")):
             if adapter is not None and not callable(getattr(adapter,method,None)):
                 raise InputValidationError(f"Invalid PDF {method} adapter.")
-        if reviewer is not None and (reviewer is ocr or reviewer is vision):
-            raise InputValidationError("PDF provider and independent reviewer must be distinct.")
         if (not isinstance(provider_version,str) or not provider_version.strip()
-                or not isinstance(review_version,str) or not review_version.strip()
                 or not isinstance(retry_tag,str) or len(retry_tag)>128):
             raise InputValidationError("Invalid PDF analysis version identifiers.")
         if (ocr is not None or vision is not None) and provider_version == "none":
             raise InputValidationError("PDF provider version is required when enabling OCR or vision.")
-        if reviewer is not None and review_version == "none":
-            raise InputValidationError("Independent PDF reviewer version is required.")
 
     def _extract_page(self, doc: DocumentRef, number: int, request: SourceRequest,
                       warnings: list[str]) -> tuple[_Block, ...]:
@@ -661,7 +657,7 @@ class LivePdfAnalysis:
             if route_ocr(region,native) == "native":
                 continue
             # On a page with a native text layer, figures and tables are read structurally by the vision port;
-            # OCR fragments of their labels and cells would duplicate that reading and cannot be reviewed in
+            # OCR fragments of their labels and cells would duplicate that reading and cannot be interpreted in
             # isolation. Image-only pages and unclassified regions still go to OCR.
             if self.vision is not None and meta.native_chars > 0 and region.kind in ("figure", "table"):
                 continue
@@ -674,14 +670,16 @@ class LivePdfAnalysis:
             attempted_ocr += 1
             try:
                 crop = render_region(doc, meta, region.box)
-                proposed.extend(ocr_region(crop, request, self.ocr, self.reviewer))
+                proposed.extend(ocr_region(crop, request, self.ocr))
+            except ConfigurationError:
+                raise
             except Exception as exc:
                 warnings.append(f"Page {number}: OCR unavailable ({type(exc).__name__}).")
         reconciled = merge_spans(native, tuple(proposed))
         if any(span.review=="disputed" for span in reconciled):
-            warnings.append(f"Page {number}: competing text readings withheld pending review.")
+            warnings.append(f"Page {number}: competing text readings withheld.")
         if any(span.review=="proposed" for span in reconciled):
-            warnings.append(f"Page {number}: unreviewed OCR text withheld.")
+            warnings.append(f"Page {number}: Uncertain OCR text withheld.")
         if sum(len(span.text) for span in reconciled) > request.config.max_page_chars:
             raise InputValidationError("Reconciled PDF text exceeds configured page budget.")
         regions = order_blocks(detect_regions(reconciled, meta))
@@ -690,28 +688,30 @@ class LivePdfAnalysis:
         blocks = []
         attempted_vision = 0
         for i, region in enumerate(regions):
-            candidate, approved = None, False
+            candidate, eligible = None, False
             if region.kind in ("figure","table","unknown") and self.vision is not None and attempted_vision < MAX_PROVIDER_REGIONS:
                 attempted_vision += 1
                 try:
                     crop = render_region(doc, meta, region.box)
                     candidate = inspect_figure(crop, captions.get(i,""), tuple(s.text for s in reconciled)[:128],
                                                request, self.vision)
-                    approved = reconcile_claims(candidate, crop, request, self.reviewer)
-                    if not approved:
-                        warnings.append(f"Page {number}: visual claims awaiting review.")
+                    eligible = reconcile_claims(candidate)
+                    if not eligible:
+                        warnings.append(f"Page {number}: visual claims inconsistent.")
                     # The structured reading, not grid-like layout, decides the visual type: a plot's grid lines
                     # can look like table rules, and a table has no curves or arrows.
                     if candidate.cells:
                         region = replace(region, kind="table")
                     elif candidate.series or candidate.arrows:
                         region = replace(region, kind="figure")
+                except ConfigurationError:
+                    raise
                 except Exception as exc:
                     warnings.append(f"Page {number}: visual extraction unavailable ({type(exc).__name__}).")
-                    candidate, approved = None, False
+                    candidate, eligible = None, False
             elif region.kind in ("figure","table","unknown"):
                 warnings.append(f"Page {number}: visual description unavailable.")
-            blocks.append(_Block(number, f"p{number}_b{i+1}", region, candidate, approved, meta))
+            blocks.append(_Block(number, f"p{number}_b{i+1}", region, candidate, eligible, meta))
         return _drop_contained_duplicate_tables(tuple(blocks))
 
     def analyze_pdf(self, data: bytes, request: SourceRequest, progress: ProgressCallback) -> Lesson:
@@ -723,7 +723,7 @@ class LivePdfAnalysis:
         spec = RevisionSpec(doc.digest, "pdf", "live", ctx.language, config.analysis_version,
                             f"{VERSION}:chars={config.max_page_chars}",
                             f"{self.provider_version}:{config.pdf_model or 'none'}",
-                            f"{self.review_version}:retry={self.retry_tag}", VERSION, page_count=doc.page_count)
+                            f"automatic-pdf-v2:retry={self.retry_tag}", VERSION, page_count=doc.page_count)
         build = self.store.begin_revision(ctx, request.lesson_id, spec)
         if build.reused:
             snapshot = self.store.snapshot(ctx, GraphRef(build.scope))
@@ -741,7 +741,7 @@ class LivePdfAnalysis:
                     pages.append((_Block(number, f"p{number}_unavailable", Region("unknown", FULL_PAGE)),))
             progress("build_pdf_graph")
             lesson = assemble_document(tuple(pages), tuple(dict.fromkeys(warnings)), self.store, build, request,
-                                       self.provider_version,self.review_version)
+                                       self.provider_version,"automatic-pdf-v2")
             validate_live_lesson(lesson, request, "pdf")
             report = self.store.validate_graph(ctx, build)
             progress("publish_revision")
@@ -757,12 +757,12 @@ class LivePdfAnalysis:
 
 def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str, ...],
                       store: GraphStore, build, request: SourceRequest,
-                      provider_version: str = "none", review_version: str = "none") -> Lesson:
+                      provider_version: str = "none", validation_version: str = "none") -> Lesson:
     """Publish navigable PDF records and evidence-linked graph facts from bounded page results."""
     ctx, scope = request.context, build.scope
     notices=list(warnings)
     result_pages, visuals, items, chunks = [], [], [], []
-    total, reviewed = 0, 0
+    total, validated = 0, 0
 
     def node(kind, anchor, name, parent=None, item=None, visual=None, attrs=None):
         return store.add_node(ctx, build, mint_node(scope, kind, anchor, attrs or {},
@@ -776,19 +776,19 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                          "proposed",raw_text=raw)
         store.add_evidence(ctx,build,value)
         if review != "proposed":
-            store.review_evidence(ctx,build,eid,review,
-                                  "pdfium_native" if method=="native" else review_version)
+            store.set_evidence_state(ctx,build,eid,review,
+                                  "pdfium_native" if method=="native" else validation_version)
         return eid
 
-    def relation(subject, predicate, ids, *, target=None, literal=None, reviewed=False, conditions=(), qualifiers=()):
+    def relation(subject, predicate, ids, *, target=None, literal=None, validated=False, conditions=(), qualifiers=()):
         if not ids:
             return
         edge = make_edge(scope,subject,predicate,object_node=target,literal=literal,polarity=True,
                          condition_ids=tuple(conditions),qualifiers=tuple(qualifiers),
                          evidence=tuple(ClaimEvidence(eid) for eid in ids),extraction_version=VERSION)
         store.add_claim(ctx,build,edge)
-        if reviewed:
-            store.review_claim(ctx,build,edge.id,"accepted","pdf_independent_or_deterministic")
+        if validated:
+            store.set_claim_state(ctx,build,edge.id,"accepted","automatic-pdf-v2")
 
     root = node("document","document","PDF document")
     prior_captions = {}
@@ -814,19 +814,19 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
             is_visual = region.kind in ("figure","table","unknown")
             visual_id = f"visual_{block.id}" if is_visual else None
             if block.figure:
-                eid = evidence(block,"figure",_figure_evidence(block.figure),region.box,"vision_review",
-                               "accepted" if block.approved else "proposed")
+                eid = evidence(block,"figure",_figure_evidence(block.figure),region.box,"ai_vision",
+                               "accepted" if block.eligible else "proposed")
                 ids.append(eid)
-                if block.approved:
+                if block.eligible:
                     accepted_ids.append(eid)
             if not ids and is_visual:
                 ids.append(evidence(block,"unavailable","Visual reading unavailable.",region.box,"layout_geometry","proposed"))
             if accepted_ids:
-                reviewed += 1
-            description = describe_block(region,block.figure,block.approved)
+                validated += 1
+            description = describe_block(region,block.figure,block.eligible)
             if is_visual:
-                visuals.append(Visual(visual_id,region.kind,"verified" if block.approved else "unclear",
-                                      tuple(accepted_ids if block.approved else ids)))
+                visuals.append(Visual(visual_id,region.kind,"automatic" if block.eligible else "unclear",
+                                      tuple(accepted_ids if block.eligible else ids)))
             rendered.append(PdfBlock(block.id,region.kind,tuple(ids),text,description,visual_id))
             items.append(ManifestItem(block.id,PdfLocation(page_num,block.id,region.box),visual_id))
             graph_kind = region.kind if region.kind in ("caption","figure","table","footnote","equation") else "block"
@@ -840,20 +840,20 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
             graph_node = node(graph_kind,block.id,name,page_node,block.id,visual_id,attrs)
             page_graph.append(graph_node)
             page_ids.append(tuple(accepted_ids))
-            relation(page_node,"CONTAINS",tuple(accepted_ids),target=graph_node,reviewed=True)
+            relation(page_node,"CONTAINS",tuple(accepted_ids),target=graph_node,validated=True)
             if text and accepted_ids:
                 # Paragraphs span several lines: search the flattened text and stop at the end of the sentence.
                 exception=re.search(r"(?i)\bexcept when\s+(.+?)(?:[.;](?:\s|$)|$)"," ".join(text.split()))
                 if exception:
                     condition=node("condition",block.id+"_exception",exception.group(1),graph_node,block.id,
                                    attrs={"raw_condition":exception.group(1)})
-                    relation(graph_node,"EXCEPT_WHEN",tuple(accepted_ids),target=condition,reviewed=True)
+                    relation(graph_node,"EXCEPT_WHEN",tuple(accepted_ids),target=condition,validated=True)
             if region.kind == "equation" and text and accepted_ids and len(accepted_ids)==len(region.spans):
                 eq = parse_equation(text,tuple(g for s in region.spans for g in s.glyphs))
-                relation(graph_node,"EXPRESSION",tuple(accepted_ids),literal=eq.normalized,reviewed=True)
+                relation(graph_node,"EXPRESSION",tuple(accepted_ids),literal=eq.normalized,validated=True)
                 if eq.coefficients is not None:
                     for suffix,value in zip(("A","H","K"),eq.coefficients):
-                        relation(graph_node,"COEFFICIENT_"+suffix,tuple(accepted_ids),literal=value,reviewed=True)
+                        relation(graph_node,"COEFFICIENT_"+suffix,tuple(accepted_ids),literal=value,validated=True)
                     symbol = re.match(r"([A-Za-z][A-Za-z0-9_]*)\(x\)\s*=",text)
                     if symbol:
                         expressions.setdefault(symbol.group(1),[]).append((graph_node,tuple(accepted_ids)))
@@ -871,7 +871,7 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                 footnotes.setdefault(lead.group(1), (lead.group(2).strip(), page_ids[i]))
         for i,block in enumerate(page_blocks):
             candidate = block.figure
-            if not candidate or not block.approved:
+            if not candidate or not block.eligible:
                 continue
             graph_node, source_ids = page_graph[i], page_ids[i]
             visual_id = f"visual_{block.id}"
@@ -881,12 +881,12 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                     logical_visual=f"visual_{logical_id}"
                     logical=_Block(block.page,logical_id,block.region)
                     style_text=f"Series {label}: {style} curve in shared figure."
-                    style_evidence=evidence(logical,"style",style_text,block.region.box,"vision_review","accepted")
+                    style_evidence=evidence(logical,"style",style_text,block.region.box,"ai_vision","accepted")
                     rendered.append(PdfBlock(logical_id,"figure",(style_evidence,),description=style_text,visual_id=logical_visual))
-                    visuals.append(Visual(logical_visual,"curve","verified",(style_evidence,)))
+                    visuals.append(Visual(logical_visual,"curve","automatic",(style_evidence,)))
                     items.append(ManifestItem(logical_id,PdfLocation(page_num,logical_id,block.region.box),logical_visual))
                     total += 1
-                    reviewed += 1
+                    validated += 1
                     curve = node("curve",logical_id,label,graph_node,logical_id,logical_visual,
                                  {"logical_anchor":True,"shared_figure":block.id,"bbox":block.region.box})
                     style_node = node("label",f"{block.id}_style_{j}",style,curve)
@@ -896,8 +896,8 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                         store.add_alias(ctx,build,Alias(curve.id,bare))  # "p(x)" is also referred to as "p"
                     store.add_alias(ctx,build,Alias(curve.id,style+" curve"))
                     curve_ids=source_ids+(style_evidence,)
-                    relation(graph_node,"HAS_SERIES",curve_ids,target=curve,reviewed=True)
-                    relation(curve,"HAS_STYLE",(style_evidence,),target=style_node,reviewed=True)
+                    relation(graph_node,"HAS_SERIES",curve_ids,target=curve,validated=True)
+                    relation(curve,"HAS_STYLE",(style_evidence,),target=style_node,validated=True)
                     chunks.append(SearchChunk(logical_id,style_text,(),(logical_id,),(curve.id,style_node.id),(style_evidence,)))
                     # A legend may print the function name with its argument ("p(x)") while the equation
                     # defines the symbol "p": match either form, never a different symbol.
@@ -905,11 +905,11 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                     matching = expressions.get(label,[]) or expressions.get(symbol_label,[])
                     if len(matching)==1:
                         equation, eq_ids = matching[0]
-                        relation(curve,"DEFINED_BY",curve_ids+eq_ids,target=equation,reviewed=True)
+                        relation(curve,"DEFINED_BY",curve_ids+eq_ids,target=equation,validated=True)
                         units=dict(candidate.series_units)
                         if label in units:
                             unit=node("unit",f"{block.id}_unit_{j}",units[label],curve)
-                            relation(curve,"HAS_UNIT",curve_ids,target=unit,reviewed=True)
+                            relation(curve,"HAS_UNIT",curve_ids,target=unit,validated=True)
                 components = {}
                 for j,label in enumerate(dict.fromkeys(candidate.labels)):
                     # Diagram boxes often carry a title line plus explanation; learners name the title.
@@ -918,22 +918,29 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                     flat = " ".join(label.split())
                     if flat != title:
                         store.add_alias(ctx,build,Alias(components[label].id,flat))
-                    relation(graph_node,"CONTAINS",source_ids,target=components[label],reviewed=True)
+                    relation(graph_node,"CONTAINS",source_ids,target=components[label],validated=True)
                 for source,target in candidate.arrows:
-                    relation(components[source],"FLOWS_TO",source_ids,target=components[target],reviewed=True)
+                    relation(components[source],"FLOWS_TO",source_ids,target=components[target],validated=True)
             elif graph_node.kind=="table":
                 # A header that prints its unit in brackets ("Height (m)") states that unit even if the reader
-                # left the unit field empty; derive it from the reviewed header text, never from knowledge.
+                # left the unit field empty; derive it from the validated header text, never from knowledge.
                 candidate = replace(candidate, cells=tuple(
                     replace(cell, unit=_bracket_unit(cell.text)) if cell.column_header and not cell.unit and _bracket_unit(cell.text)
                     else cell for cell in candidate.cells))
                 rows,columns = {},{}
                 row_headers={row:cell for cell in candidate.cells if cell.row_header
                              for row in range(cell.row,cell.row+cell.row_span)}
-                column_headers={col:cell for cell in candidate.cells if cell.column_header
-                                for col in range(cell.column,cell.column+cell.column_span)}
+                # Apply headings in reading order. A later section must never
+                # rename an earlier column or supply units for earlier cells.
+                column_headers = {}
                 for cell in candidate.cells:
-                    inherited_unit=column_headers.get(cell.column).unit if cell.column in column_headers else None
+                    if cell.column_header:
+                        for col in range(cell.column, cell.column + cell.column_span):
+                            column_headers[col] = cell
+                            columns.pop(col, None)
+                    heading = column_headers.get(cell.column)
+                    inherited_unit = heading.unit if heading else None
+                    column_anchor = f"{cell.column}_{heading.row if heading else 'plain'}"
                     conflict=bool(cell.unit and inherited_unit and cell.unit!=inherited_unit)
                     if conflict:
                         notices.append(f"Page {page_num}: conflicting table units withheld.")
@@ -941,37 +948,37 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                     if cell.unit:
                         raw_cell += f" (unit: {cell.unit})"
                     eid = evidence(block,f"cell_{cell.row}_{cell.column}",raw_cell,cell.box,
-                                   "table_review","disputed" if conflict else "accepted")
+                                   "ai_table","disputed" if conflict else "accepted")
                     if cell.row not in rows:
                         header=row_headers.get(cell.row)
                         rows[cell.row] = node("row",f"{block.id}_row_{cell.row}",header.text if header and header.text else f"Row {cell.row+1}",graph_node)
                         if header is None and not cell.column_header and cell.text.strip():
                             # Without explicit row headers, the first column is the row key ("Time 2 s" row).
                             store.add_alias(ctx,build,Alias(rows[cell.row].id,cell.text.strip()))
-                        relation(graph_node,"CONTAINS",(eid,),target=rows[cell.row],reviewed=not conflict)
+                        relation(graph_node,"CONTAINS",(eid,),target=rows[cell.row],validated=not conflict)
                     if cell.column not in columns:
                         header=column_headers.get(cell.column)
-                        columns[cell.column] = node("column",f"{block.id}_column_{cell.column}",header.text if header and header.text else f"Column {cell.column+1}",graph_node)
+                        columns[cell.column] = node("column",f"{block.id}_column_{column_anchor}",header.text if header and header.text else f"Column {cell.column+1}",graph_node)
                         if header and header.text:
                             bare_header = re.sub(r"\s*\([^)]*\)\s*$","",header.text).strip()
                             if bare_header and bare_header != header.text:
                                 store.add_alias(ctx,build,Alias(columns[cell.column].id,bare_header))  # "Height (m)" -> "Height"
-                        relation(graph_node,"CONTAINS",(eid,),target=columns[cell.column],reviewed=not conflict)
+                        relation(graph_node,"CONTAINS",(eid,),target=columns[cell.column],validated=not conflict)
                         if header and header.unit:
                             header_id=f"{block.id}_cell_{header.row}_{header.column}"
                             # Cell evidence may follow its covered columns, but sorted table rows put headers first.
                             if header_id==eid or (header.row,header.column)<(cell.row,cell.column):
-                                unit=node("unit",f"{block.id}_column_unit_{cell.column}",header.unit,columns[cell.column])
-                                relation(columns[cell.column],"HAS_UNIT",(header_id,),target=unit,reviewed=True)
+                                unit=node("unit",f"{block.id}_column_unit_{column_anchor}",header.unit,columns[cell.column])
+                                relation(columns[cell.column],"HAS_UNIT",(header_id,),target=unit,validated=True)
                     cell_node = node("cell",f"{block.id}_cell_{cell.row}_{cell.column}",cell.text or "Blank cell",
                                      rows[cell.row],block.id,visual_id,{"row_span":cell.row_span,"column_span":cell.column_span,
                                                                   "raw_text":cell.text,"unit":cell.unit,"unit_conflict":conflict})
-                    relation(rows[cell.row],"CONTAINS",(eid,),target=cell_node,reviewed=not conflict)
-                    relation(cell_node,"HAS_COLUMN_HEADER",(eid,),target=columns[cell.column],reviewed=not conflict)
-                    relation(cell_node,"HAS_ROW_HEADER",(eid,),target=rows[cell.row],reviewed=not conflict)
+                    relation(rows[cell.row],"CONTAINS",(eid,),target=cell_node,validated=not conflict)
+                    relation(cell_node,"HAS_COLUMN_HEADER",(eid,),target=columns[cell.column],validated=not conflict)
+                    relation(cell_node,"HAS_ROW_HEADER",(eid,),target=rows[cell.row],validated=not conflict)
                     if cell.unit and cell.unit!=inherited_unit:
                         unit=node("unit",f"{block.id}_unit_{cell.row}_{cell.column}",cell.unit,cell_node)
-                        relation(cell_node,"HAS_UNIT",(eid,),target=unit,reviewed=not conflict)
+                        relation(cell_node,"HAS_UNIT",(eid,),target=unit,validated=not conflict)
                     if cell.text:
                         value=cell.text
                         value_ids,conditions,notes=(eid,),(),()
@@ -993,14 +1000,14 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                                     value=int(numeric) if numeric==numeric.to_integral_value() else float(numeric)
                             except PipelineError:
                                 pass
-                        relation(cell_node,"VALUE",value_ids,literal=value,reviewed=not conflict,
+                        relation(cell_node,"VALUE",value_ids,literal=value,validated=not conflict,
                                  conditions=conditions,qualifiers=notes)
                     if not conflict:
                         chunks.append(SearchChunk(eid,cell.text or "[blank cell]",(),(block.id,),(cell_node.id,),(eid,)))
         for i,j in link_mentions(tuple(b.region for b in page_blocks)):
             combined=tuple(dict.fromkeys(page_ids[i]+page_ids[j]))
             if combined:
-                relation(page_graph[i],"CAPTION_OF",combined,target=page_graph[j],reviewed=False)
+                relation(page_graph[i],"CAPTION_OF",combined,target=page_graph[j],validated=False)
         # Explicit continued figure/table captions can propose a cross-page relationship,
         # retaining both exact source texts and keeping duplicate labels ambiguous.
         page_captions={}
@@ -1013,23 +1020,23 @@ def assemble_document(pages: tuple[tuple[_Block, ...], ...], warnings: tuple[str
                 key=("table" if match[1].lower()=="table" else "figure",match[2])
                 if "continued" in text.casefold() and len(prior_captions.get(key,()))==1:
                     prior, prior_ids=prior_captions[key][0]
-                    relation(prior,"CONTINUES_ON",prior_ids+page_ids[i],target=page_graph[i],reviewed=False)
+                    relation(prior,"CONTINUES_ON",prior_ids+page_ids[i],target=page_graph[i],validated=False)
                 page_captions.setdefault(key,[]).append((page_graph[i],page_ids[i]))
         prior_captions=page_captions
         for i in range(len(page_graph)-1):
             if page_graph[i].kind!="equation" and page_graph[i+1].kind!="equation":
                 ids=tuple(dict.fromkeys(page_ids[i]+page_ids[i+1]))
                 if ids:
-                    relation(page_graph[i],"READING_ORDER",ids,target=page_graph[i+1],reviewed=True)
+                    relation(page_graph[i],"READING_ORDER",ids,target=page_graph[i+1],validated=True)
         flattened=tuple(dict.fromkeys(eid for ids in page_ids for eid in ids))
-        relation(root,"CONTAINS",flattened,target=page_node,reviewed=True)
+        relation(root,"CONTAINS",flattened,target=page_node,validated=True)
         result_pages.append(PdfPage(page_num,tuple(rendered)))
-    coverage=reviewed/total if total else 0.
+    coverage=validated/total if total else 0.
     warnings=tuple(dict.fromkeys(notices))
     lesson=Lesson(lesson_id=request.lesson_id,owner_scope=ctx.owner_scope,revision=scope.revision,
                   graph_revision=scope.revision,analysis_version=request.config.analysis_version,
                   language=ctx.language,source_type="pdf",visuals=tuple(visuals),
-                  capabilities=("native_pdf","geometry","graph","reviewed_evidence"),
+                  capabilities=("native_pdf","geometry","graph","validated_evidence"),
                   warnings=warnings,coverage=coverage,pages=tuple(result_pages))
     store.set_manifest(ctx,build,GraphManifest(tuple(items),coverage,warnings,lesson=lesson))
     store.index_chunks(ctx,build,tuple(chunks))

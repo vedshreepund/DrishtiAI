@@ -79,4 +79,4 @@ All error responses use:
 - Errors: `{"error": {"code", "message", "retryable"}, "requestId"}` with 401, 409 (contract version), 422 (bad input or unusable video), 502 (provider), 503 (not configured, busy, storage).
 
 ### Public lesson routes (header `Authorization: Bearer <Express token>`)
-`GET /health`, `GET|POST /lessons`, `GET /lessons/{id}?ms=`, `GET /lessons/{id}/pdf`, `POST /lessons/{id}/approve`, `POST /lessons/{id}/tutor`. See `ai/README.md` and [LESSON_DEPLOYMENT.md](LESSON_DEPLOYMENT.md).
+`GET /health`, `GET|POST /lessons`, `GET /lessons/{id}?ms=`, `GET /lessons/{id}/pdf`, `POST /lessons/{id}/tutor`. Send one multipart field, `file` or `url`. Success returns `{id,status:"ready"}`. With `?stream=true`, read the entire JSON body and check for `detail` even on HTTP 200. List entries have `id`, `title` and `status` (ready or failed). Only the owner can list, read, download or tutor. The manifest includes `provenance` (ai-generated or fixture). See `ai/README.md` and [LESSON_DEPLOYMENT.md](LESSON_DEPLOYMENT.md).

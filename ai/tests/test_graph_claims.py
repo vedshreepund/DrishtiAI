@@ -45,16 +45,16 @@ class ClaimStoreTests(unittest.TestCase):
             self.store.add_claim(self.ctx, self.build, replace(edge, status="accepted"))
         self.store.add_claim(self.ctx, self.build, edge)
         with self.assertRaises(GraphIntegrityError):
-            self.store.review_claim(self.ctx, self.build, edge.id, "accepted", "reviewer")
-        self.store.review_evidence(self.ctx, self.build, "e1", "accepted", "reviewer")
-        self.assertEqual(self.store.review_claim(self.ctx, self.build, edge.id, "accepted", "reviewer").status, "accepted")
+            self.store.set_claim_state(self.ctx, self.build, edge.id, "accepted", "validator")
+        self.store.set_evidence_state(self.ctx, self.build, "e1", "accepted", "validator")
+        self.assertEqual(self.store.set_claim_state(self.ctx, self.build, edge.id, "accepted", "validator").status, "accepted")
         disputed = self.store.attach_evidence(self.ctx, self.build, edge.id, (ClaimEvidence("e2", "contradicts"),))
         self.assertEqual(disputed.status, "disputed")
         with self.assertRaises(GraphIntegrityError):
-            self.store.review_claim(self.ctx, self.build, edge.id, "accepted", "reviewer")
-        self.store.review_evidence(self.ctx, self.build, "e2", "rejected", "reviewer")
-        self.assertEqual(self.store.review_claim(self.ctx, self.build, edge.id, "accepted", "reviewer").status, "accepted")
-        self.store.review_evidence(self.ctx, self.build, "e1", "disputed", "reviewer")
+            self.store.set_claim_state(self.ctx, self.build, edge.id, "accepted", "validator")
+        self.store.set_evidence_state(self.ctx, self.build, "e2", "rejected", "validator")
+        self.assertEqual(self.store.set_claim_state(self.ctx, self.build, edge.id, "accepted", "validator").status, "accepted")
+        self.store.set_evidence_state(self.ctx, self.build, "e1", "disputed", "validator")
         self.assertEqual(self.store.add_claim(self.ctx, self.build, edge).status, "disputed")
 
     def test_conflicts_quarantine_both_candidates(self):
@@ -64,12 +64,12 @@ class ClaimStoreTests(unittest.TestCase):
         self.assertFalse(claims_conflict(first, first))
         for edge, evidence in ((first, "e1"), (second, "e2")):
             self.store.add_claim(self.ctx, self.build, edge)
-            self.store.review_evidence(self.ctx, self.build, evidence, "accepted", "reviewer")
-        self.assertEqual(self.store.review_claim(self.ctx, self.build, first.id, "accepted", "reviewer").status, "accepted")
-        self.assertEqual(self.store.review_claim(self.ctx, self.build, second.id, "accepted", "reviewer").status, "disputed")
+            self.store.set_evidence_state(self.ctx, self.build, evidence, "accepted", "validator")
+        self.assertEqual(self.store.set_claim_state(self.ctx, self.build, first.id, "accepted", "validator").status, "accepted")
+        self.assertEqual(self.store.set_claim_state(self.ctx, self.build, second.id, "accepted", "validator").status, "disputed")
         self.assertEqual(self.store.add_claim(self.ctx, self.build, first).status, "disputed")
-        self.store.review_claim(self.ctx, self.build, second.id, "rejected", "reviewer")
-        self.assertEqual(self.store.review_claim(self.ctx, self.build, first.id, "accepted", "reviewer").status, "accepted")
+        self.store.set_claim_state(self.ctx, self.build, second.id, "rejected", "validator")
+        self.assertEqual(self.store.set_claim_state(self.ctx, self.build, first.id, "accepted", "validator").status, "accepted")
 
     def test_condition_and_cross_revision_constraints(self):
         edge = make_edge(self.scope, self.curve, "DEFINED_BY", object_node=self.eq1, polarity=True,

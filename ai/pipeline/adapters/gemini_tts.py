@@ -1,6 +1,6 @@
 """Gemini text-to-speech (SpeechSynthesisPort): reads already-checked text aloud.
 
-Only the text to be spoken is sent: an answer's spoken_text, an approved pause narration, a practice prompt or
+Only the text to be spoken is sent: an answer's spoken_text, a validated pause narration, a practice prompt or
 feedback. Never the student's audio. Gemini returns 16-bit mono PCM; it is wrapped in a WAV header so browsers and
 phones can play it directly. Results are cached by model, voice and text, so repeated narrations cost nothing.
 """

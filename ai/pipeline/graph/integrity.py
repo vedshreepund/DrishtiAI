@@ -63,7 +63,7 @@ def validate_graph(snapshot: GraphSnapshot) -> ValidationReport:
                 if not set(record.evidence_ids) <= evidence.keys():
                     errors.append(f"stored lesson has unknown evidence: {record.id}")
             for visual in lesson.visuals:
-                if visual.review_status == "verified" and any(
+                if visual.review_status != "unclear" and any(
                         evidence[item].review_state != "accepted"
                         for item in visual.evidence_ids if item in evidence):
                     errors.append(f"verified stored visual has unaccepted evidence: {visual.id}")

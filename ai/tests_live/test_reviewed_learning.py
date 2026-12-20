@@ -1,8 +1,8 @@
-"""Phase 7 on the owner's human-reviewed graphs: no model calls (practice and grading are deterministic).
+"""Phase 7 on the owner's automatically validated graphs: no model calls (practice and grading are deterministic).
 
 Checks every generated practice item's private key against hand calculation from the PDF text layer:
   p(x) = 0.5(x + 2)^2 - 4, q(x) = -1(x - 1)^2 + 9; Table 1 (time/height/distance); photosynthesis Table 1.
-Run:  DRISHTIAI_REVIEWED=1 python -m unittest tests_live.test_reviewed_learning -v
+Run:  DRISHTIAI_CACHE_TESTS=1 python -m unittest tests_live.test_reviewed_learning -v
 Writes docs/evidence/phase7_reviewed_learning.json (or DRISHTIAI_EVIDENCE_OUT).
 """
 
@@ -33,7 +33,7 @@ TABLE_TRUTH = {  # (pdf, header words) -> {row key: {column words: value or None
 }
 
 
-@unittest.skipUnless(_ENV.get("DRISHTIAI_REVIEWED") == "1", "Set DRISHTIAI_REVIEWED=1 with review_data/ present.")
+@unittest.skipUnless(_ENV.get("DRISHTIAI_CACHE_TESTS") == "1", "Set DRISHTIAI_CACHE_TESTS=1 with review_data/ present.")
 class ReviewedLearning(regression.ReviewedGraphRegression):
     test_known_answers = None  # inherited regression tests run in their own module
     test_every_table_cell_matches_the_text_layer = None

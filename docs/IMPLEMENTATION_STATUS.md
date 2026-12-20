@@ -21,7 +21,7 @@ Branch `integration/drishtiai-full-stack` (base `origin/main`, contains `origin/
 | 13 | Synchronised playback | done (clock-driven, pause policy, seek/replay fixes) | unit + browser E2E | no | real Polly audio |
 | 14 | Transcripts and descriptions in UI | done | browser E2E | no | — |
 | 15 | AI tutor (uploaded videos) | done (`/tutor/ask`, grounded, cited) | unit + E2E with test double | no | real Gemini |
-| 15b | PDF / YouTube lessons with teacher review | done (develop + pipeline) | `ai/tests/test_api.py`, lesson Playwright test | no | real Gemini + YouTube key |
+| 15b | PDF / YouTube lessons with automatic validation | done (develop + pipeline) | `ai/tests/test_api.py`, lesson Playwright test | no | real Gemini + YouTube key |
 | 16 | Manage videos and preferences, delete with derived data | done | API E2E | no | — |
 | 17 | Keyboard and assistive tech | improved (tabs, contrast, labels) | axe 0 violations on dashboard and workspace | — | manual screen-reader test |
 | — | Docker / Compose | done | config validated | — | build images (needs Docker Hub) |

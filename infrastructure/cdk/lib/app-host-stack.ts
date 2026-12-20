@@ -11,7 +11,6 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
 import * as ssm from "aws-cdk-lib/aws-ssm";
-import { createHash } from "node:crypto";
 import { Construct } from "constructs";
 
 export interface AppHostStackProps extends cdk.StackProps {
@@ -51,9 +50,12 @@ export class AppHostStack extends cdk.Stack {
     const env = props.environmentName;
 
     // Shared header so the origin only answers requests that came through CloudFront.
-    // Prefer the random value from the deploy script; the hash fallback only keeps synth working.
-    const originVerify =
-      props.originVerify ?? createHash("sha256").update(`${this.account}/${env}/drishtiai-origin`).digest("hex");
+    // Context-free CI synth stays closed to public ingress.
+    const originVerify = props.originVerify ?? "disabled";
+    if (props.cloudFrontPrefixListId && (!/^pl-[a-f0-9]+$/.test(props.cloudFrontPrefixListId)
+        || !/^[a-f0-9]{64}$/i.test(originVerify))) {
+      throw new Error("Supply the CloudFront managed prefix list and a random 32-byte origin token.");
+    }
 
     const geminiSecret = new secretsmanager.Secret(this, "GeminiConfig", {
       secretName: `drishtiai/${env}/gemini`,
@@ -70,11 +72,10 @@ export class AppHostStack extends cdk.Stack {
       description: "DrishtiAI app host: HTTP from CloudFront (header-checked), backend callbacks from workers",
       allowAllOutbound: true,
     });
-    securityGroup.addIngressRule(
-      props.cloudFrontPrefixListId ? ec2.Peer.prefixList(props.cloudFrontPrefixListId) : ec2.Peer.anyIpv4(),
-      ec2.Port.tcp(80),
-      "CloudFront origin-facing addresses; nginx also checks the origin header"
-    );
+    if (props.cloudFrontPrefixListId) {
+      securityGroup.addIngressRule(ec2.Peer.prefixList(props.cloudFrontPrefixListId), ec2.Port.tcp(80),
+        "CloudFront origin-facing addresses; nginx also checks the origin header");
+    }
     securityGroup.addIngressRule(props.workerSecurityGroup, ec2.Port.tcp(4000), "Worker callbacks to backend");
 
     const role = new iam.Role(this, "HostRole", {
@@ -180,6 +181,8 @@ export class AppHostStack extends cdk.Stack {
         volumeType: ec2.EbsDeviceVolumeType.GP3, encrypted: true }) }],
     });
 
+    instance.node.addDependency(hostConfig, logGroup);
+
     new ssm.StringParameter(this, "BackendUrlParameter", {
       parameterName: props.backendUrlParameterName,
       description: "Backend internal API URL for video-worker callbacks (private VPC address)",
@@ -227,9 +230,9 @@ server {
   client_max_body_size 21m;
   proxy_read_timeout 120s;
   if ($http_x_drishtiai_origin != "${o.originVerify}") { return 403; }
-  location /api/internal/ { return 404; }
+  location ~* ^/api/internal(/|$) { return 404; }
   location /api/ { proxy_pass http://127.0.0.1:4000; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; }
-  location /lessons { proxy_pass http://127.0.0.1:8000; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; }
+  location /lessons { proxy_buffering off; proxy_pass http://127.0.0.1:8000; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; }
   location / { proxy_pass http://127.0.0.1:3000; proxy_set_header Host $host; }
 }`;
   const compose = `
@@ -270,8 +273,10 @@ echo "$CFG" | jq -r '.backendEnv | to_entries[] | "\\(.key)=\\(.value)"' > backe
 echo "$CFG" | jq -r '.aiEnv | to_entries[] | "\\(.key)=\\(.value)"' > ai.env
 GEMINI=$(secret ${o.secrets.gemini})
 {
-  echo "INTERNAL_API_KEY=$(secret ${o.secrets.internal})"
-  echo "AI_SERVICE_API_KEY=$(secret ${o.secrets.ai})"
+  internal=$(secret ${o.secrets.internal})
+  ai=$(secret ${o.secrets.ai})
+  echo "INTERNAL_API_KEY=$internal"
+  echo "AI_SERVICE_API_KEY=$ai"
   for k in GEMINI_API_KEY DRISHTIAI_INTENT_MODEL YOUTUBE_API_KEY; do
     echo "$k=$(echo "$GEMINI" | jq -r --arg k "$k" '.[$k] // ""')"
   done
@@ -280,17 +285,23 @@ aws ecr get-login-password --region ${o.region} | docker login --username AWS --
 export BACKEND_IMAGE=$(echo "$CFG" | jq -r .images.backend)
 export AI_IMAGE=$(echo "$CFG" | jq -r .images.ai)
 export FRONTEND_IMAGE=$(echo "$CFG" | jq -r .images.frontend)
+printf 'BACKEND_IMAGE=%s\\nAI_IMAGE=%s\\nFRONTEND_IMAGE=%s\\n' "$BACKEND_IMAGE" "$AI_IMAGE" "$FRONTEND_IMAGE" > .env
 docker compose pull
 docker compose up -d --remove-orphans
+curl -fsS --retry 15 --retry-delay 3 --retry-connrefused http://127.0.0.1:4000/api/health >/dev/null
+curl -fsS --retry 15 --retry-delay 3 --retry-connrefused http://127.0.0.1:8000/health >/dev/null
+if ! curl -fsS http://127.0.0.1:8000/ready >/dev/null; then
+  echo "AI not ready. Check Gemini configuration and restart drishtiai." >&2
+fi
 `;
   return [
-    "set -euxo pipefail",
+    "set -euo pipefail",
     // 2 GiB swap: frontend + backend + AI service share a 2 GiB t3.small
     "fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab",
-    "dnf install -y docker jq",
+    "dnf --setopt=retries=10 install -y docker jq",
     "systemctl enable --now docker",
     "mkdir -p /usr/local/lib/docker/cli-plugins /opt/drishtiai/data && chown 10001 /opt/drishtiai/data",
-    'curl -fsSL "https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64" -o /usr/local/lib/docker/cli-plugins/docker-compose',
+    'curl -fsSL --retry 5 --retry-all-errors "https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64" -o /usr/local/lib/docker/cli-plugins/docker-compose',
     "chmod +x /usr/local/lib/docker/cli-plugins/docker-compose",
     `cat > /opt/drishtiai/nginx.conf <<'EOF'${nginx}\nEOF`,
     `cat > /opt/drishtiai/compose.yaml <<'EOF'${compose}EOF`,
@@ -306,11 +317,15 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/drishtiai/start.sh
 ExecReload=/opt/drishtiai/start.sh
-ExecStop=/usr/bin/docker compose -f /opt/drishtiai/compose.yaml down
+WorkingDirectory=/opt/drishtiai
+ExecStop=/usr/bin/docker compose stop
+Restart=on-failure
+RestartSec=30s
+TimeoutStartSec=15min
 [Install]
 WantedBy=multi-user.target
 EOF`,
     "systemctl daemon-reload",
-    "systemctl enable --now drishtiai.service || true",
+    "systemctl enable --now drishtiai.service",
   ];
 }

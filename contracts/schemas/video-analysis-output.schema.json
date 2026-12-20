@@ -145,7 +145,7 @@
               "human",
               "fixture"
             ],
-            "description": "automatic: model output accepted by the automated policy without a person; human: approved by an educator; fixture: static test data."
+            "description": "Provider provenance. New descriptions use automatic or fixture. The human value is reserved for historical records."
           }
         }
       }

@@ -1,4 +1,4 @@
-"""Select reviewed graph support and construct source-only symbolic inputs and statements."""
+"""Select validated graph support and construct source-only symbolic inputs and statements."""
 
 import json
 import re
@@ -38,7 +38,7 @@ class Statement:
 
 def fetch_support(bound: BoundIntent, snapshot: GraphSnapshot,
                   constraints: RetrievalConstraints = RetrievalConstraints()) -> EvidenceBundle:
-    """Fetch both bound operands, reviewed evidence and explicit qualifying conditions."""
+    """Fetch both bound operands, validated evidence and explicit qualifying conditions."""
     if not bound.ready:
         raise InsufficientEvidenceError("Question has unresolved meaning.")
     validate_focus(snapshot, bound.focus)
@@ -79,7 +79,7 @@ def fetch_support(bound: BoundIntent, snapshot: GraphSnapshot,
                 raise InsufficientEvidenceError("The mathematical domain has an unresolved or unsupported restriction.")
     graph = traverse(snapshot, seeds, constraints=constraints, max_time_ms=max_time)
     if not set(bound.binding_claim_ids) <= {edge.id for edge in graph.claims}:
-        raise InsufficientEvidenceError("Reviewed entity binding lacks complete evidence in the retrieval budget.")
+        raise InsufficientEvidenceError("Validated entity binding lacks complete evidence in the retrieval budget.")
     direct_only = bound.operation in ("READ", "DESCRIBE")
     evidence = {} if direct_only else {item.id: item for item in graph.evidence}
     # Preserve direct source support for READ/DESCRIBE and a source-only explanation.
@@ -118,7 +118,7 @@ def support_ids(bundle: EvidenceBundle, claims: tuple[Edge, ...]) -> tuple[str, 
     ids = {}
     for claim in claims:
         if claim.scope != bundle.ref.scope or claim.status != "accepted" or available_claims.get(claim.id) != claim:
-            raise InsufficientEvidenceError("Claim is not reviewed support in the pinned bundle.")
+            raise InsufficientEvidenceError("Claim is not validated support in the pinned bundle.")
         if claim.subject_id not in nodes or (claim.object_id is not None and claim.object_id not in nodes) or not set(claim.condition_ids) <= nodes:
             raise InsufficientEvidenceError("Claim lacks scoped endpoints or qualifying conditions.")
         if not claim.evidence:
@@ -132,17 +132,17 @@ def support_ids(bundle: EvidenceBundle, claims: tuple[Edge, ...]) -> tuple[str, 
 
 
 def _claims(bundle: EvidenceBundle, subject: str, predicate: str) -> tuple[Edge, ...]:
-    """Select positive reviewed relation candidates from bounded support."""
+    """Select positive validated relation candidates from bounded support."""
     return tuple(edge for edge in bundle.graph.claims if edge.subject_id == subject and edge.predicate == predicate and edge.polarity)
 
 
 def _single(bundle: EvidenceBundle, subject: str, predicate: str, *, optional: bool = False) -> Edge | None:
-    """Require a single reviewed fact, refusing ambiguous mathematical parameters."""
+    """Require a single validated fact, refusing ambiguous mathematical parameters."""
     found = _claims(bundle, subject, predicate)
     if not found and optional:
         return None
     if len(found) != 1:
-        raise InsufficientEvidenceError(f"Missing or ambiguous reviewed {predicate.lower()} fact.")
+        raise InsufficientEvidenceError(f"Missing or ambiguous validated {predicate.lower()} fact.")
     return found[0]
 
 
@@ -153,7 +153,7 @@ def _unconditional(claim: Edge) -> None:
 
 
 def quadratic_operand(bundle: EvidenceBundle, entity_id: str) -> QuadraticOperand:
-    """Recover checked quadratic coefficients from reviewed formula and matching claims only."""
+    """Recover checked quadratic coefficients from validated formula and matching claims only."""
     nodes = {node.id: node for node in bundle.graph.nodes}
     entity = nodes.get(entity_id)
     if entity is None or entity.kind not in ("curve", "equation"):
@@ -167,22 +167,22 @@ def quadratic_operand(bundle: EvidenceBundle, entity_id: str) -> QuadraticOperan
     else:
         equation = entity
     if equation is None or equation.kind != "equation":
-        raise InsufficientEvidenceError("Reviewed curve equation is missing.")
+        raise InsufficientEvidenceError("Validated curve equation is missing.")
     expression = _single(bundle, equation.id, "EXPRESSION")
     _unconditional(expression)
     if not isinstance(expression.literal, str):
-        raise InsufficientEvidenceError("Reviewed equation expression is missing.")
+        raise InsufficientEvidenceError("Validated equation expression is missing.")
     claims.append(expression)
     coefficients = []
     for name in ("A", "H", "K"):
         edge = _single(bundle, equation.id, f"COEFFICIENT_{name}")
         _unconditional(edge)
         if type(edge.literal) not in (int, float):
-            raise InsufficientEvidenceError("Reviewed quadratic coefficient is missing.")
+            raise InsufficientEvidenceError("Validated quadratic coefficient is missing.")
         coefficients.append(parse_decimal(edge.literal))
         claims.append(edge)
     if tuple(coefficients) != parse_vertex_expression(expression.literal):
-        raise InsufficientEvidenceError("Reviewed equation and coefficient claims disagree.")
+        raise InsufficientEvidenceError("Validated equation and coefficient claims disagree.")
 
     scope_ids = tuple(dict.fromkeys((entity.id, equation.id)))
     units = set()
@@ -192,15 +192,15 @@ def quadratic_operand(bundle: EvidenceBundle, entity_id: str) -> QuadraticOperan
             _unconditional(unit)
             target = nodes.get(unit.object_id)
             if target is None or target.kind != "unit":
-                raise InsufficientEvidenceError("Reviewed unit is unavailable.")
+                raise InsufficientEvidenceError("Validated unit is unavailable.")
             units.add(target.name)
             claims.append(unit)
     if not units:
         # Owner decision 2026-12-20 (docs/DECISIONS.md): an equation printed without any unit is a plain number.
-        # Two different reviewed units are still a conflict and are refused below.
+        # Two different validated units are still a conflict and are refused below.
         units.add("unitless")
     if len(units) != 1:
-        raise InsufficientEvidenceError("Conflicting reviewed output units.")
+        raise InsufficientEvidenceError("Conflicting validated output units.")
 
     def bound(predicate: str, lower: bool) -> Decimal | None:
         values = []
@@ -209,7 +209,7 @@ def quadratic_operand(bundle: EvidenceBundle, entity_id: str) -> QuadraticOperan
             if relation is not None:
                 _unconditional(relation)
                 if type(relation.literal) not in (int, float):
-                    raise InsufficientEvidenceError("Reviewed domain or plot endpoint is invalid.")
+                    raise InsufficientEvidenceError("Validated domain or plot endpoint is invalid.")
                 values.append(parse_decimal(relation.literal))
                 claims.append(relation)
         return (max(values) if lower else min(values)) if values else None
@@ -225,7 +225,7 @@ def quadratic_operand(bundle: EvidenceBundle, entity_id: str) -> QuadraticOperan
             _unconditional(style)
             target = nodes.get(style.object_id)
             if target is None or target.kind != "label":
-                raise InsufficientEvidenceError("Reviewed curve style is unavailable.")
+                raise InsufficientEvidenceError("Validated curve style is unavailable.")
             label = f"{target.name} curve {entity.name}"
             claims.append(style)
     unique_claims = tuple(dict.fromkeys(claims))
@@ -252,7 +252,7 @@ def follow_relation(bundle: EvidenceBundle, node_id: str, predicate: str, direct
     claims = tuple(edge for edge in bundle.graph.claims if edge.predicate == predicate and edge.polarity and edge.object_id is not None
                    and (edge.subject_id == node_id if direction == "outgoing" else edge.object_id == node_id))
     if not claims:
-        raise InsufficientEvidenceError("No reviewed relation in the requested direction.")
+        raise InsufficientEvidenceError("No validated relation in the requested direction.")
     labels = []
     for claim in claims:
         target = claim.object_id if direction == "outgoing" else claim.subject_id
@@ -307,7 +307,7 @@ def read_source(bundle: EvidenceBundle, bound: BoundIntent) -> Statement:
 
 
 def explain_claims(bundle: EvidenceBundle, bound: BoundIntent) -> Statement:
-    """Describe reviewed facts and their qualifications in source-only deterministic terms."""
+    """Describe validated facts and their qualifications in source-only deterministic terms."""
     if not bound.entities:
         return read_source(bundle, bound)
     nodes = {node.id: node for node in bundle.graph.nodes}
@@ -325,7 +325,7 @@ def explain_claims(bundle: EvidenceBundle, bound: BoundIntent) -> Statement:
         target = nodes[edge.object_id].name if edge.object_id is not None else str(edge.literal)
         predicate = edge.predicate.lower().replace("_", " ")
         if edge.polarity and edge.predicate == "EXCEPT_WHEN":
-            # Quote the reviewed source sentence that carries the condition instead of paraphrasing the relation.
+            # Quote the validated source sentence that carries the condition instead of paraphrasing the relation.
             evidence = {item.id: item for item in bundle.graph.evidence}
             source = " ".join(" ".join((evidence[link.evidence_id].raw_text or "").split())
                               for link in edge.evidence if link.evidence_id in evidence)
@@ -341,7 +341,7 @@ def explain_claims(bundle: EvidenceBundle, bound: BoundIntent) -> Statement:
 
 
 def table_lookup(bundle: EvidenceBundle, entities: tuple[str, ...], requested_unit: str | None = None) -> Statement:
-    """Look up a unique reviewed cell and preserve numeric zero, missing text, units and qualifications."""
+    """Look up a unique validated cell and preserve numeric zero, missing text, units and qualifications."""
     nodes = {node.id: node for node in bundle.graph.nodes}
     if len(entities) == 1 and entities[0] in nodes and nodes[entities[0]].kind == "cell":
         cell_id = entities[0]
@@ -364,11 +364,11 @@ def table_lookup(bundle: EvidenceBundle, entities: tuple[str, ...], requested_un
         column_links = {edge.subject_id: edge for edge in bundle.graph.claims if edge.predicate == "HAS_COLUMN_HEADER" and edge.polarity and edge.object_id == column}
         cells = [cell for cell in row_links.keys() & column_links.keys() if cell in nodes and nodes[cell].kind == "cell" and in_table(cell)]
         if len(cells) != 1:
-            raise InsufficientEvidenceError("No unique reviewed table cell matches the row and column.")
+            raise InsufficientEvidenceError("No unique validated table cell matches the row and column.")
         cell_id = cells[0]
         selected_headers = [row_links[cell_id], column_links[cell_id]]
     else:
-        raise InsufficientEvidenceError("A reviewed cell or table/row/column is required.")
+        raise InsufficientEvidenceError("A validated cell or table/row/column is required.")
     try:
         cell_attributes = json.loads(nodes[cell_id].attributes_json or "{}")
     except ValueError:
@@ -404,10 +404,10 @@ def table_lookup(bundle: EvidenceBundle, entities: tuple[str, ...], requested_un
         text = decimal_text(parse_decimal(literal)) + ("" if unit == "unitless" else f" {unit}")
     elif isinstance(literal, str):
         if requested_unit is not None:
-            raise InsufficientEvidenceError("The cell does not contain a reviewed numeric value.")
+            raise InsufficientEvidenceError("The cell does not contain a validated numeric value.")
         text = literal
     else:
-        raise InsufficientEvidenceError("Unsupported reviewed table literal.")
+        raise InsufficientEvidenceError("Unsupported validated table literal.")
     unique = tuple(dict.fromkeys(claims))
     qualifiers = tuple(dict.fromkeys(part for part in (_qualifications(bundle, edge) for edge in unique) if part))
     if len(selected_headers) == 2:

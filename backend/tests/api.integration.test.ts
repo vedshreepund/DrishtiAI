@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+process.env.INTERNAL_API_KEY = "test-worker-key";
 process.env.NODE_ENV = "test";
 process.env.APP_ENV = "test";
 process.env.AUTH_MODE = "mock";
@@ -45,6 +46,18 @@ describe("DrishtiAI REST API integration", () => {
 
   beforeEach(() => {
     memoryStore.clear();
+  });
+
+  it("authenticates worker callbacks before validating the payload", async () => {
+    for (const route of ["progress", "transcription", "analyze-and-synthesize"]) {
+      const path = "/internal/pipeline/" + route;
+      const post = (key: string) => apiFetch(path, {
+        method: "POST", body: "{}", headers: { "x-internal-api-key": key },
+      });
+      assert.equal((await post("")).status, 401);
+      assert.equal((await post("t\u00e9st-worker-key")).status, 401);
+      assert.equal((await post("test-worker-key")).status, 400);
+    }
   });
 
   it("returns health status with mode indicators", async () => {

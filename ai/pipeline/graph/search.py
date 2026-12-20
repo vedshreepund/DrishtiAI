@@ -206,7 +206,7 @@ def visible_node_ids(snapshot: GraphSnapshot, max_time_ms: int | None) -> set[st
 
 def traverse(snapshot: GraphSnapshot, seeds: tuple[str, ...], *, constraints: RetrievalConstraints = RetrievalConstraints(),
              direction: Literal["outgoing", "incoming", "both"] = "both", max_time_ms: int | None = None) -> TraversalResult:
-    """Follow approved directed relations with strict caps and mandatory conditions/source support."""
+    """Follow validated directed relations with strict caps and mandatory conditions/source support."""
     require_text_tuple(seeds, "seed node IDs")
     if direction not in ("outgoing", "incoming", "both") or not isinstance(constraints, RetrievalConstraints):
         raise InputValidationError("Invalid graph traversal constraints.")
@@ -276,7 +276,7 @@ def traverse(snapshot: GraphSnapshot, seeds: tuple[str, ...], *, constraints: Re
             if len(selected_evidence.keys() | supporting) > constraints.evidence_cap:
                 warnings.add("evidence cap prevented a fully supported relation")
                 continue
-            # Return only the reviewed supporting links actually made available to this turn.
+            # Return only the validated supporting links actually made available to this turn.
             selected_edges[edge.id] = replace(edge, evidence=tuple(link for link in edge.evidence if link.evidence_id in supporting))
             for item in required:
                 if item not in selected_nodes:
@@ -420,6 +420,6 @@ class GraphRetriever:
 
     def retrieve(self, context: RequestContext, ref: GraphRef, query: str, focus: Focus,
                  constraints: RetrievalConstraints = RetrievalConstraints()) -> EvidenceBundle:
-        """Retrieve local evidence and reviewed claims for the caller's frozen selection."""
+        """Retrieve local evidence and validated claims for the caller's frozen selection."""
         scorer = None if self.semantic is None else lambda text, chunks: self.semantic.score(text, chunks, context)
         return retrieve(self.store.snapshot(context, ref), query, focus, constraints, semantic_scorer=scorer)

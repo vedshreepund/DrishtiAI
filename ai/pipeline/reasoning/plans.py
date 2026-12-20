@@ -87,7 +87,7 @@ def compile_plan(bound: BoundIntent, support: EvidenceBundle) -> Plan:
         raise PlanValidationError("Resolved intent does not match the support revision.")
     entities = tuple(bound.entities)
     if not set(entities) <= {node.id for node in support.graph.nodes}:
-        raise InsufficientEvidenceError("A bound entity is missing from reviewed retrieval.")
+        raise InsufficientEvidenceError("A bound entity is missing from validated retrieval.")
     operation = bound.operation
     if operation == "COMPARE_AT" and len(entities) == 2 and entities[0] != entities[1] and bound.x is not None:
         steps = (PlanStep("EVALUATE_QUADRATIC", (entities[0],), bound.x),
@@ -130,7 +130,7 @@ def validate_plan(plan: Plan, support: EvidenceBundle, max_steps: int = 12) -> C
     bound = plan.bound
     selected_claims = {claim.id: claim for claim in support.graph.claims}
     if not set(bound.binding_claim_ids) <= selected_claims.keys():
-        raise InsufficientEvidenceError("Resolved entity binding lacks reviewed support.")
+        raise InsufficientEvidenceError("Resolved entity binding lacks validated support.")
     binding_evidence = support_ids(support, tuple(selected_claims[claim_id] for claim_id in bound.binding_claim_ids))
     operands = ()
     statement = None
@@ -149,7 +149,7 @@ def validate_plan(plan: Plan, support: EvidenceBundle, max_steps: int = 12) -> C
                 x = parse_decimal(bound.x)
                 if ((coefficients.domain_min is not None and x < coefficients.domain_min)
                         or (coefficients.domain_max is not None and x > coefficients.domain_max)):
-                    raise InsufficientEvidenceError("Requested x lies outside the reviewed mathematical domain.")
+                    raise InsufficientEvidenceError("Requested x lies outside the validated mathematical domain.")
             elif bound.extremum == "vertex" and ((coefficients.domain_min is not None and coefficients.h < coefficients.domain_min)
                                                 or (coefficients.domain_max is not None and coefficients.h > coefficients.domain_max)):
                 raise InsufficientEvidenceError("Vertex lies outside the supported domain.")
@@ -230,7 +230,7 @@ def _comparison_answer(lhs: QuadraticOperand, rhs: QuadraticOperand, first: Quan
 def _extremum_answer(operand: QuadraticOperand, result: Extremum) -> tuple[str, str]:
     """Render a checked extremum, preserving tied positions and unbounded results."""
     if result.value is None:
-        text = f"{operand.label} has no finite {result.kind} on the reviewed mathematical domain."
+        text = f"{operand.label} has no finite {result.kind} on the validated mathematical domain."
         return text, text
     positions = " and ".join(decimal_text(position) for position in result.positions)
     spoken_positions = " and ".join(spoken_number(position) for position in result.positions)

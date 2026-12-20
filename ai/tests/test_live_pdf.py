@@ -1,4 +1,5 @@
 import io
+from dataclasses import replace
 from contextlib import closing
 from pathlib import Path
 import unittest
@@ -77,11 +78,6 @@ class ReviewedWorksheetVision:
                                series_units=(("f","unitless"),("g","unitless")))
 
 
-class FixtureReviewer:
-    def approve(self, candidate, crop, request):
-        return bool(crop.pixels)  # Controlled independent reviewer, not a model decision.
-
-
 class LivePdfGeometryTests(unittest.TestCase):
     def setUp(self):
         self.config=PipelineConfig(mode="live")
@@ -148,10 +144,10 @@ class LivePdfGeometryTests(unittest.TestCase):
         port=Mock()
         port.extract.return_value=(Span("-3",(0.,0.,.5,.5),review="accepted"),)
         first=ocr_region(crop,self.request,port)
-        self.assertEqual(first[0].review,"proposed")
+        self.assertEqual(first[0].review,"accepted")
         self.assertEqual(first[0].box,(.2,.2,.5,.5))
         port.extract.return_value=(Span("3",(0.,0.,.5,.5)),)
-        second=ocr_region(crop,self.request,port,FixtureReviewer())
+        second=ocr_region(crop,self.request,port)
         merged=merge_spans(first,second)
         self.assertEqual({s.text for s in merged},{"-3","3"})
         self.assertEqual({s.review for s in merged},{"disputed"})
@@ -179,7 +175,19 @@ class LivePdfGeometryTests(unittest.TestCase):
         self.assertIsNone(parse_equation("x ** arbitrary()").coefficients)
         self.assertEqual(parse_equation(raw.replace(")2",")²")).coefficients,(1.,2.,-3.))
 
-    def test_table_geometry_and_review(self):
+    def test_separate_table_sections_and_ambiguous_headers(self):
+        crop = CropRef(1, (0.,0.,1.,1.), 10, 10, 30, b"x"*300)
+        first = TableCell(0,1,(.2,0.,1.,.1),"Height",column_header=True)
+        value = TableCell(1,1,(.2,.1,1.,.4),"12")
+        label = TableCell(2,0,(0.,.4,.2,.5),"B",row_header=True)
+        later = TableCell(2,1,(.2,.4,1.,.5),"Speed",column_header=True)
+        self.assertEqual(extract_table((later,label,value,first),crop), (first,value,label,later))
+        with self.assertRaises(OutputValidationError):
+            extract_table((first,value,later),crop)
+        with self.assertRaises(OutputValidationError):
+            extract_table((first,value,label,replace(later, box=(.2,0.,1.,.5))),crop)
+
+    def test_table_geometry_and_validation(self):
         crop=CropRef(1,(.1,.1,.9,.9),10,10,30,b"x"*300)
         cells=(TableCell(0,0,(0.,0.,1.,.4),"Mass (kg)",column_span=2,unit="kg",column_header=True),
                TableCell(1,0,(0.,.4,.5,1.),"0"),TableCell(1,1,(.5,.4,1.,1.),""))
@@ -193,9 +201,8 @@ class LivePdfGeometryTests(unittest.TestCase):
         candidate=FigureCandidate("Table",cells=cells)
         port.inspect.return_value=candidate
         observed=inspect_figure(crop,"caption",(),self.request,port)
-        self.assertTrue(reconcile_claims(observed,crop,self.request,FixtureReviewer()))
-        self.assertFalse(reconcile_claims(observed,crop,self.request,None))
-        self.assertFalse(reconcile_claims(FigureCandidate("Bad",series=(("f","solid"),("f","dashed"))),crop,self.request,FixtureReviewer()))
+        self.assertTrue(reconcile_claims(observed))
+        self.assertFalse(reconcile_claims(FigureCandidate("Bad",series=(("f","solid"),("f","dashed")))))
 
     def test_grid_layout_detection(self):
         horizontal=tuple((.1,y,.9,y+.002) for y in (.1,.4,.7))
@@ -231,11 +238,11 @@ class LivePdfPipelineTests(unittest.TestCase):
                             for e in snapshot.evidence))
         self.assertTrue(any(e.location.bbox for e in snapshot.evidence))
         with self.assertRaises(AccessDeniedError):
-            ai.pdf(SAMPLE,lesson_id="unapproved")
+            ai.pdf(SAMPLE,lesson_id="outside-scope")
 
     def test_reviewed_real_pdf_comparison_and_citations(self):
-        adapter=LivePdfAnalysis(self.store,vision=ReviewedWorksheetVision(),reviewer=FixtureReviewer(),
-                                provider_version="fixture-vision",review_version="fixture-review")
+        adapter=LivePdfAnalysis(self.store,vision=ReviewedWorksheetVision(),
+                                provider_version="fixture-vision")
         ai=self.pipeline(adapter)
         lesson=ai.pdf(SAMPLE,lesson_id="lesson")
         block=next(b for b in lesson["pages"][0]["blocks"] if "dashed curve in shared figure" in (b.get("description") or ""))
@@ -263,20 +270,19 @@ class LivePdfPipelineTests(unittest.TestCase):
         port.extract.return_value=(Span("OCR saw 0",(.1,.1,.9,.2),review="accepted"),)
         ai=self.pipeline(LivePdfAnalysis(self.store,ocr=port,provider_version="ocr-test"))
         lesson=ai.pdf(data,lesson_id="lesson")
-        self.assertEqual(lesson["coverage"],0.)
-        self.assertTrue(all("OCR saw 0" not in (b.get("text") or "") for b in lesson["pages"][0]["blocks"]))
+        self.assertGreater(lesson["coverage"],0.)
+        self.assertTrue(any("OCR saw 0" in (b.get("text") or "") for b in lesson["pages"][0]["blocks"]))
         snapshot=self.store.snapshot(self.ctx,self.store.active_ref(self.ctx,"lesson"))
-        self.assertTrue(any(e.raw_text=="OCR saw 0" and e.review_state=="proposed" for e in snapshot.evidence))
-        self.assertFalse(any(e.status=="accepted" for e in snapshot.edges))
-        self.assertFalse(snapshot.chunks)
+        self.assertTrue(any(e.raw_text=="OCR saw 0" and e.review_state=="accepted" for e in snapshot.evidence))
+        self.assertTrue(any(e.status=="accepted" for e in snapshot.edges))
+        self.assertTrue(snapshot.chunks)
 
     def test_reviewed_table_publishes_blank_zero_and_header(self):
         vision=Mock()
         vision.inspect.return_value=FigureCandidate("Controlled table",cells=(
             TableCell(0,0,(0.,0.,1.,.3),"Mass kg",column_span=2,unit="kg",column_header=True),
             TableCell(1,0,(0.,.3,.5,1.),"0"),TableCell(1,1,(.5,.3,1.,1.),"")))
-        adapter=LivePdfAnalysis(self.store,vision=vision,reviewer=FixtureReviewer(),provider_version="table-test",
-                                review_version="review-test")
+        adapter=LivePdfAnalysis(self.store,vision=vision,provider_version="table-test")
         lesson=self.pipeline(adapter).pdf(image_pdf(),lesson_id="lesson")
         snapshot=self.store.snapshot(self.ctx,self.store.active_ref(self.ctx,"lesson"))
         self.assertEqual(lesson["visuals"][0]["kind"],"table")
@@ -295,16 +301,16 @@ class LivePdfPipelineTests(unittest.TestCase):
         self.assertTrue(any("visual extraction unavailable" in warning for warning in lesson["warnings"]))
         self.assertTrue(self.store.active_ref(self.ctx,"lesson"))
 
-    def test_retry_new_revision_and_independent_reviewer_validation(self):
+    def test_retry_new_revision_and_provider_validation(self):
         bad=Mock()
         bad.inspect.side_effect=TimeoutError()
         first=self.pipeline(LivePdfAnalysis(self.store,vision=bad,provider_version="test")).pdf(SAMPLE,lesson_id="lesson")
-        later=self.pipeline(LivePdfAnalysis(self.store,vision=ReviewedWorksheetVision(),reviewer=FixtureReviewer(),
-                                            provider_version="test",review_version="review",retry_tag="attempt-2")).pdf(SAMPLE,lesson_id="lesson")
+        later=self.pipeline(LivePdfAnalysis(self.store,vision=ReviewedWorksheetVision(),
+                                            provider_version="test",retry_tag="attempt-2")).pdf(SAMPLE,lesson_id="lesson")
         self.assertNotEqual(first["revision"],later["revision"])
         self.assertEqual(self.store.active_ref(self.ctx,"lesson").scope.revision,later["revision"])
         with self.assertRaises(InputValidationError):
-            LivePdfAnalysis(self.store,vision=bad,reviewer=bad,provider_version="test",review_version="test")
+            LivePdfAnalysis(self.store,vision=object(),provider_version="test")
 
     def test_cross_page_continuation_and_exception_preserved(self):
         pdf=text_pdf((("Figure 2. Diagram","Rule except when x = 0"),("Figure 2 continued.",)))

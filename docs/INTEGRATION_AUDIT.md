@@ -7,11 +7,11 @@ Audited from a fresh clone of `github.com/vedshreepund/DrishtiAI` (all remote br
 | Branch | Commits | Last commit | Contents |
 |---|---|---|---|
 | `main` | 5 | 19 Dec, Kaliagargi | Pipeline skeleton: contracts, prepared provider, worker, CLI, PDF example, 16 files |
-| `pipeline` | 152 (`main` + 147) | 19 Dec, Kaliagargi | Live AI pipeline: Gemini intent/PDF/video adapters, knowledge graph, checked reasoning, learning, voice (faster-whisper), human review, evaluation evidence; 200 files |
+| `pipeline` | 152 (`main` + 147) | 19 Dec, Kaliagargi | Live AI pipeline: Gemini intent/PDF/video adapters, knowledge graph, checked reasoning, learning, voice (faster-whisper), evaluation evidence; 200 files |
 | `develop` | 4 | 20 Dec 11:27 IST, vedshreepund | Full app: Next.js, Express, worker, CDK, docs; `ai/` = vendored copy of `pipeline@fc73caa` + `server.py` + `live_bridge.py`; 314 files |
 
 - `merge-base main pipeline` = `afdf130` (= `main`). `merge-base main develop` and `merge-base develop pipeline`: **none** (unrelated histories).
-- `diff -r pipeline develop/ai`: develop lacks `docs/`, `test_audio/`, `test_pdfs/`, `.env.example`, `Dockerfile.live`, `.dockerignore`; adds `server.py`, `live_bridge.py`, `tests/test_api.py`; `requirements.txt`, `.gitignore`, `README.md`, `pipeline/review/__main__.py` differ (develop's are supersets except README).
+- `diff -r pipeline develop/ai`: develop lacks `docs/`, `test_audio/`, `test_pdfs/`, `.env.example`, `Dockerfile.live`, `.dockerignore`; adds `server.py`, `live_bridge.py`, `tests/test_api.py`; `requirements.txt`, `.gitignore`, `README.md` differ (develop's are supersets except README).
 - No credentials found in any commit of any branch (patterns: AWS keys, Google API keys, private keys, GitHub/Slack tokens, `.env` files).
 
 ## 2. What each branch implemented and what was verified
@@ -26,7 +26,7 @@ Audited from a fresh clone of `github.com/vedshreepund/DrishtiAI` (all remote br
 | FFmpeg worker | develop | Extraction only; **stopped after writing the manifest** | 3 unit tests |
 | AI analysis for uploaded videos | develop | **Mock fixtures only** (`USE_MOCK_AI`); `AI_SERVICE_URL` expected an `/analyze` service that did not exist | — |
 | Tutor for uploaded videos | develop | Proxy to a non-existent `/tutor/ask`; fixture otherwise | — |
-| PDF/YouTube lessons + teacher review + practice | develop (`server.py`) on pipeline | Implemented, separate from the upload path | `ai/tests/test_api.py` |
+| PDF/YouTube lessons + automatic validation + practice | develop (`server.py`) on pipeline | Implemented, separate from the upload path | `ai/tests/test_api.py` |
 | Gemini video/PDF/intent, graph, reasoning, learning, voice | pipeline | Implemented and live-evaluated by its author (evidence in `ai/docs/evidence`) | 268 Python tests pass (2 need `numpy` from `requirements-live.txt`) |
 | CDK (network, storage, database, auth, processing) | develop | Synthesizes; **no hosting for backend or AI service**; Step Functions ends in a placeholder `Pass` state; worker task lacked backend URL and internal key | `cdk synth` |
 | CI/CD | develop | CI for backend/frontend/worker/CDK; manual OIDC deploy | not run (GitHub) |

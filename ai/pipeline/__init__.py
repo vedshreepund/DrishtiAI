@@ -122,7 +122,7 @@ class Pipeline:
         return result
 
     def _verify_citations(self, focus: Focus, citations: tuple[EvidenceLink, ...]) -> tuple[Evidence, ...]:
-        """Independently check reviewed source links and the frozen video horizon."""
+        """Independently check validated source links and the frozen video horizon."""
         if not citations:
             return ()
         ids = tuple(link.evidence_id for link in citations)
@@ -131,7 +131,7 @@ class Pipeline:
         evidence = self.get_evidence(focus.lesson_id, focus.revision, ids)
         if any(item.review_state != "accepted" or item.location != link.location
                or link.source_revision != focus.revision for item, link in zip(evidence, citations)):
-            raise OutputValidationError("Citations do not match independently reviewed source evidence.")
+            raise OutputValidationError("Citations do not match validated source evidence.")
         for item in evidence:
             if type(item.location) is not type(focus.location):
                 raise OutputValidationError("Citation belongs to a different source type.")
@@ -268,7 +268,7 @@ class Pipeline:
         return result
 
     def compare_pair(self, pair_id: str, *, x: Decimal | None = None) -> PairedComparison:
-        """Compare reviewed facts or same-unit checked quantities across an explicit pair."""
+        """Compare validated facts or same-unit checked quantities across an explicit pair."""
         comparison = self._learning_port().compare_pair(pair_id, self.context, x=x)
         if not isinstance(comparison, PairedComparison) or comparison.pair.pair_id != pair_id:
             raise OutputValidationError("Learning adapter returned a mismatched paired comparison.")
@@ -329,7 +329,7 @@ class Pipeline:
         return await synthesise(text, voice, self.context, self.config, self.ports.synthesis)
 
     async def speak(self, text: str, voice: str) -> SpeechOutput:
-        """Read pipeline-produced text aloud: an approved pause narration (gap_cue["text"]), a practice prompt or
+        """Read pipeline-produced text aloud: a validated pause narration (gap_cue["text"]), a practice prompt or
         feedback explanation. Maths is spelled out first ("p(x) = -5" -> "p of x equals negative 5")."""
         if self.ports is None or self.context is None:
             raise FeatureUnavailableError("Speech synthesis requires an explicit live pipeline.")

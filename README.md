@@ -1,13 +1,11 @@
 <div align="center">
+  <img src="docs/screenshots/logo.png" alt="DrishtiAI logo: a white eye on an indigo-to-cyan rounded square" width="120">
 
-<img src="docs/screenshots/logo.png" alt="DrishtiAI logo: a white eye on an indigo-to-cyan rounded square" width="120">
+  # DrishtiAI
 
-# DrishtiAI
+  **Learn without limitations: educational video and worksheets that blind and low-vision learners can follow, question and practise.**
 
-**Learn without limitations: educational video and worksheets that blind and low-vision learners can follow, question and practise.**
-
-[Live app](#live-deployment) · [Demo video](#demo) · [Run it locally](#running-it)
-
+  [Live app](https://65.0.40.170/demo) · [Demo video](#demo) · [Run it locally](#running-it)
 </div>
 
 ---
@@ -15,11 +13,11 @@
 <a id="demo"></a>
 
 <p align="center">
-  <a href="https://youtu.be/REPLACE_WITH_DEMO_ID">
+  <a href="https://youtu.be/C9hd6yh-nR4">
     <img src="docs/screenshots/landing.png" alt="DrishtiAI home page: Learn without limitations" width="820">
   </a>
-  <br><em>The DrishtiAI home page. Click for the demo video.</em>
-</p>
+  <br>
+  <em>The DrishtiAI home page. Click for the demo video.</em>
 </p>
 
 ## The lecture says "as you can see here"
